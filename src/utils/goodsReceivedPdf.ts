@@ -45,6 +45,9 @@ function loadTemplate(): Promise<string> {
 const field = (left: number, baseline: number, width: number, text: string, size = 8.5) =>
   `<div class="f" style="left:${left}pt;top:${baseline - size * 0.85}pt;width:${width}pt;font-size:${size}pt">${esc(text)}</div>`;
 
+/** Font size that fits `text` on one line `width` points wide: 8.5pt normally, down to 6pt for long text (e.g. many bundle marks). */
+const fitSize = (text: string, width: number) => Math.max(6, Math.min(8.5, width / (text.length * 0.52)));
+
 const party = (left: number, p: GrnParty) =>
   `<div class="p" style="left:${left}pt"><b>${esc(p.name || "-")}</b>${p.lines
     .filter(Boolean)
@@ -74,7 +77,7 @@ ${party(47, note.sender)}
 ${party(287, note.receiver)}
 ${field(157, 468, 122, note.destination)}
 ${field(407, 468, 142, note.bundles)}
-${field(407, 482, 142, note.bundleMark)}
+${field(407, 482, 142, note.bundleMark, fitSize(note.bundleMark, 142))}
 </body></html>`;
 }
 

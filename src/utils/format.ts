@@ -77,3 +77,8 @@ export const isSameMonth = (value: string | undefined, ref = new Date()): boolea
 };
 
 export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));
+
+/** Bundle marks in order, comma-separated: [14, 13, 15] → "13, 14, 15". */
+export function markList(marks: number[]): string {
+  return [...new Set(marks)].sort((a, b) => a - b).join(", ");
+}

@@ -35,7 +35,7 @@ export function MoreScreen({ navigation }: MoreScreenProps<"MoreHome">) {
   const pendingPickups = useAppSelector(
     (s) => s.masters.pickupAssigns.items.filter((a) => !pickupFullyCollected(a) && a.status !== false).length
   );
-  const version = Constants.expoConfig?.version ?? "1.0.0";
+  const version = Constants.expoConfig?.version ?? "1.0.1";
   const scrollRef = useRef<ScrollView>(null);
   useTabScrollReset(scrollRef);
 

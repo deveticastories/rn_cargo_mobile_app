@@ -23,7 +23,7 @@ import { fetchFinance } from "@/store/slices/financeSlice";
 import { fetchMaster } from "@/store/slices/mastersSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { Booking } from "@/types";
-import { fullDate, money, shortDate } from "@/utils/format";
+import { fullDate, markList, money, shortDate } from "@/utils/format";
 import { downloadGoodsReceivedPdf } from "@/utils/goodsReceivedPdf";
 import { downloadInvoicePdf } from "@/utils/invoicePdf";
 
@@ -167,7 +167,8 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
         bundles: `${bundles}${booking.bundleType ? ` ${booking.bundleType}` : ""}${
           booking.repackingStatus === "Repacking Required" ? " (Small)" : booking.repackingStatus === "Ready to Ship" ? " (Standard)" : ""
         }`,
-        bundleMark: booking.code,
+        // The packing list's bundle marks ("13, 14, 15"); "-" until the booking has some.
+        bundleMark: markList(packing.get(booking.id)?.marks ?? []) || "-",
       });
     } catch (e) {
       showError("Couldn't create the PDF", e instanceof Error ? e.message : "Please try again.");

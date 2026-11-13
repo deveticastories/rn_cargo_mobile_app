@@ -22,7 +22,7 @@ export function ProfileScreen() {
   const dispatch = useAppDispatch();
   const { name, email, role } = useCurrentUser();
   const themePreference = useAppSelector((s) => s.ui.themePreference);
-  const version = Constants.expoConfig?.version ?? "1.0.0";
+  const version = Constants.expoConfig?.version ?? "1.0.1";
   const [logoutOpen, setLogoutOpen] = useState(false);
 
   return (
