@@ -40,7 +40,9 @@ function latestPickupAssign(assigns: BackendDoc[], partner: string | null): Back
   return (partner && newest(active.filter((a) => str(refField(a.transport, "name")) === partner))) || newest(active);
 }
 
-export function NewBookingScreen({ navigation }: RootScreenProps<"NewBooking">) {
+export function NewBookingScreen({ navigation, route }: RootScreenProps<"NewBooking">) {
+  /** Set when booking a collected pickup from Bookings → Collected pickups. */
+  const fixedAssignId = route.params?.pickupAssignId;
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -83,7 +85,19 @@ export function NewBookingScreen({ navigation }: RootScreenProps<"NewBooking">) 
     () => partners.filter((p) => p.status !== false).map((p) => ({ value: str(p.name), label: str(p.name) })),
     [partners]
   );
-  const assign = latestPickupAssign(assigns, partner || null);
+  const fixedAssign = fixedAssignId ? assigns.find((a) => a._id === fixedAssignId) : undefined;
+  const assign = fixedAssignId ? fixedAssign : latestPickupAssign(assigns, partner || null);
+
+  // Booking a collected pickup (as the web console): its transport is the "Pick up via", and the bundle count
+  // starts at its collected bundles, or its assigned bundles when none are recorded.
+  const [prefilled, setPrefilled] = useState(false);
+  useEffect(() => {
+    if (!fixedAssign || prefilled) return;
+    setPartner(str(refField(fixedAssign.transport, "name")));
+    const count = Number(fixedAssign.collectedBundle) || Number(fixedAssign.bundleCount) || 0;
+    if (count > 0) setBundleCount(count);
+    setPrefilled(true);
+  }, [fixedAssign, prefilled]);
 
   const showBrand = productType === "Branded";
   const showPickup = billOption === "Without Bill";
@@ -93,6 +107,7 @@ export function NewBookingScreen({ navigation }: RootScreenProps<"NewBooking">) 
 
   const validate = (s: number): string | null => {
     if (s === 0) {
+      if (fixedAssignId && !fixedAssign) return "That pickup couldn't be found — pull to refresh and try again.";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(date).getTime())) return "Choose a booking date.";
     }
     if (s === 1) {
@@ -192,7 +207,23 @@ export function NewBookingScreen({ navigation }: RootScreenProps<"NewBooking">) 
           {step === 0 && (
             <>
               <DatePickerField label="Booking date" value={date} onChange={setDate} />
-              <SelectField label="Pick up via" placeholder="Choose pickup" value={partner} options={partnerOptions} onChange={setPartner} />
+              {fixedAssignId ? (
+                <Card style={{ marginTop: 4 }}>
+                  <Txt size={12} muted>
+                    Collected pickup
+                  </Txt>
+                  <Txt size={15} weight="bold" style={{ marginTop: 3 }}>
+                    {fixedAssign ? `LR ${str(fixedAssign.lrNo)} · ${partner || "—"}` : "Loading pickup…"}
+                  </Txt>
+                  {fixedAssign && (
+                    <Txt size={12.5} muted style={{ marginTop: 3 }}>
+                      {`${str(fixedAssign.collectedBundle ?? 0)} of ${str(fixedAssign.bundleCount)} bundles collected`}
+                    </Txt>
+                  )}
+                </Card>
+              ) : (
+                <SelectField label="Pick up via" placeholder="Choose pickup" value={partner} options={partnerOptions} onChange={setPartner} />
+              )}
             </>
           )}
 

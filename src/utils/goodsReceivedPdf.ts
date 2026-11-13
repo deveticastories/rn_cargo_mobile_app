@@ -3,6 +3,7 @@
  * exactly: assets/grn-template.svg is the original A4 PDF page (lines, logo,
  * labels, address) converted to vectors, and the booking's values are placed
  * into its boxes on top. Positions are in PDF points from the page's top-left.
+ * The form's "GOODS RECEIVED NOTE" heading is painted over with "BOOKING SUMMARY".
  */
 import { Asset } from "expo-asset";
 import * as FileSystem from "expo-file-system/legacy";
@@ -59,9 +60,13 @@ function goodsReceivedHtml(note: GoodsReceivedNote, svg: string): string {
   .bg { position: absolute; left: 0; top: 0; width: ${A4.width}pt; height: ${A4.height}pt; }
   .bg svg { width: 100%; height: 100%; display: block; }
   .f { position: absolute; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Covers the template's heading (vector outlines) between its row lines at 299pt and 327pt. */
+  .heading { position: absolute; left: 50pt; top: 302pt; width: 496pt; height: 22pt; background: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 11pt; font-weight: bold; }
   .p { position: absolute; top: 410pt; width: 232pt; height: 45pt; overflow: hidden; font-size: 8.5pt; line-height: 1.3; }
 </style></head><body>
 <div class="bg">${svg}</div>
+<div class="heading">BOOKING SUMMARY</div>
 ${field(407, 344, 142, note.bookingId, 9.1)}
 ${field(407, 364, 142, note.date, 9.1)}
 ${field(407, 382, 142, note.shipmentMode, 9.1)}
@@ -73,7 +78,7 @@ ${field(407, 482, 142, note.bundleMark)}
 </body></html>`;
 }
 
-/** Renders the Goods Received Note to `<fileName>` (A4) in Downloads. */
+/** Renders the booking summary (the Goods Received Note form) to `<fileName>` (A4) in Downloads. */
 export async function downloadGoodsReceivedPdf(fileName: string, note: GoodsReceivedNote): Promise<void> {
   const svg = await loadTemplate();
   await downloadPdf({ fileName, html: goodsReceivedHtml(note, svg), size: A4 });

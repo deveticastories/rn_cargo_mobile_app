@@ -45,7 +45,8 @@ export type RootStackParamList = {
   Repacking: { bookingId?: string } | undefined;
   /** Web console's Ready to ship page: save the packing list of each bundle. */
   ReadyToShip: { bookingId?: string } | undefined;
-  NewBooking: undefined;
+  /** `pickupAssignId`: booking a collected pickup (Bookings → Collected pickups → Create booking). */
+  NewBooking: { pickupAssignId?: string } | undefined;
   /** Finance mode's + action: record a payment received against an invoice. */
   ReceiptEntry: undefined;
   MasterForm: { masterKey: MasterKey; id?: string };

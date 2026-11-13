@@ -67,7 +67,7 @@ export function ProfileScreen() {
           </Pressable>
         </Card>
         <Txt size={11.5} soft align="center" style={{ marginTop: 14 }}>
-          Cargo Admin v{version}
+          Cargo v{version}
         </Txt>
       </ScrollView>
 

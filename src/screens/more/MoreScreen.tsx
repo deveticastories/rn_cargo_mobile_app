@@ -162,7 +162,7 @@ export function MoreScreen({ navigation }: MoreScreenProps<"MoreHome">) {
           <OpRow icon={LogOut} tone="danger" label="Log out" onPress={signOut} destructive last />
         </Card>
         <Txt size={11.5} soft align="center" style={{ marginTop: 14 }}>
-          Cargo Admin v{version}
+          Cargo v{version}
         </Txt>
       </ScrollView>
 

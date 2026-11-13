@@ -150,20 +150,23 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
     }
   };
 
-  /** The booking as an Introlines Goods Received Note PDF, for the share sheet. */
+  /** The booking as an Introlines "Booking summary" PDF (the Goods Received Note form), for the share sheet. */
   const shareDetailsPdf = async () => {
     const phone = (p?: string) => (p ? `Ph: ${p}` : "");
     const bundles = booking.actualBundle || booking.bundleCount;
     setSharingPdf(true);
     try {
-      await downloadGoodsReceivedPdf(`${booking.code}-goods-received.pdf`, {
+      await downloadGoodsReceivedPdf(`${booking.code}-booking-summary.pdf`, {
         bookingId: booking.code,
         date: fullDate(booking.date),
         shipmentMode: "By Sea",
         sender: { name: booking.sender.name, lines: [senderPlace, phone(booking.sender.whatsapp || senderInfo?.whatsapp)] },
         receiver: { name: booking.receiver.name, lines: [receiverPlace, phone(booking.receiver.whatsapp || receiverInfo?.whatsapp)] },
         destination: receiverPlace || "-",
-        bundles: `${bundles}${booking.bundleType ? ` ${booking.bundleType}` : ""}`,
+        // Package status as a size: repacking required → "(Small)", package ready → "(Standard)".
+        bundles: `${bundles}${booking.bundleType ? ` ${booking.bundleType}` : ""}${
+          booking.repackingStatus === "Repacking Required" ? " (Small)" : booking.repackingStatus === "Ready to Ship" ? " (Standard)" : ""
+        }`,
         bundleMark: booking.code,
       });
     } catch (e) {
