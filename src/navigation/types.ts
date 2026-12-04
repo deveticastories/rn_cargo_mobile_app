@@ -52,6 +52,8 @@ export type RootStackParamList = {
   MasterForm: { masterKey: MasterKey; id?: string };
   /** Pickup role's + action: the Expenses screen (list and "+ Add"). */
   ExpenseList: undefined;
+  /** Pickup role's Profile → Wallet: funds credited, used and the used history. */
+  Wallet: undefined;
 };
 
 export type RootScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, T>;

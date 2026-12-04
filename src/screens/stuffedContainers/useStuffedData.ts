@@ -10,7 +10,7 @@ import { useAppSelector } from "@/store/hooks";
 import { selectPackingByBooking, selectReceivedByInvoice } from "@/store/selectors";
 import type { PlaceParts } from "@/components/Place";
 import type { Booking, Invoice } from "@/types";
-import { fullDate } from "@/utils/format";
+import { fullDate, markList } from "@/utils/format";
 import { downloadTablePdf, type PdfParty } from "@/utils/tablePdf";
 
 export interface StuffedRow {
@@ -89,7 +89,7 @@ export function useStuffedData() {
           place: { location: receiverLocation, country: receiverCountry },
         },
         bundles: b ? b.actualBundle || b.bundleCount : 0,
-        bundleMarks: (packing.get(id)?.marks ?? []).join(", "),
+        bundleMarks: markList(packing.get(id)?.barcodes ?? []),
         receivable: inv ? inv.amount : undefined,
         deliveryPartnerAmount: inv ? inv.deliveryCharge ?? 0 : undefined,
         perBundleCharge: price ? num(price.price) : undefined,

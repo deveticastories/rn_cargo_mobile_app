@@ -32,14 +32,18 @@ export interface TablePdf extends PdfTable {
   landscape?: boolean;
   /** Further tables below the main one, each under its own heading. */
   sections?: (PdfTable & { heading: string; emptyText?: string })[];
+  /** Centre the main table's cells and the info rows' values instead of left-aligning them. */
+  centered?: boolean;
+  /** Label / value pairs printed at the right, level with the info rows (e.g. Generated On). */
+  infoRight?: [string, PdfCell][];
 }
 
 const LANDSCAPE_STYLE = "@page { size: A4 landscape; } body { font-size: 8.5pt; } .content td, .content th { padding: 4px 5px; }";
 
 const page = (title: string, content: string, landscape = false) => framedDocument([framedSheet(title, content)], landscape ? LANDSCAPE_STYLE : "");
-function tableHtml({ title, info, head, body, foot, sections = [], landscape }: TablePdf): string {
+function tableHtml({ title, info, head, body, foot, sections = [], landscape, centered, infoRight = [] }: TablePdf): string {
   const row = (cells: PdfCell[], tag: "td" | "th") => `<tr>${cells.map((c) => `<${tag}>${cellHtml(c)}</${tag}>`).join("")}</tr>`;
-  const table = (t: PdfTable, emptyText = "—") => `<table>
+  const table = (t: PdfTable, emptyText = "—", cls = "") => `<table${cls ? ` class="${cls}"` : ""}>
     <thead>${row(t.head, "th")}</thead>
     <tbody>${t.body.length ? t.body.map((r) => row(r, "td")).join("") : `<tr><td colspan="${t.head.length}">${esc(emptyText)}</td></tr>`}</tbody>
     ${t.foot ? `<tfoot>${row(t.foot, "td")}</tfoot>` : ""}
@@ -47,8 +51,16 @@ function tableHtml({ title, info, head, body, foot, sections = [], landscape }: 
   return page(
     title,
     `
-  ${info.length ? `<table class="info">${info.map(([k, v]) => `<tr><td class="label">${esc(k)}</td><td>${cellHtml(v)}</td></tr>`).join("")}</table>` : ""}
-  ${table({ head, body, foot })}
+  ${centered ? "<style>.content table.centered td, .content table.centered th { text-align: center; vertical-align: middle; } .content table.info td:not(.label) { text-align: center; }</style>" : ""}
+  ${
+    info.length || infoRight.length
+      ? `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
+          ${info.length ? `<table class="info">${info.map(([k, v]) => `<tr><td class="label">${esc(k)}</td><td>${cellHtml(v)}</td></tr>`).join("")}</table>` : "<div></div>"}
+          ${infoRight.length ? `<div style="text-align:right">${infoRight.map(([k, v]) => `<div><b>${esc(k)}:</b> ${cellHtml(v)}</div>`).join("")}</div>` : ""}
+        </div>`
+      : ""
+  }
+  ${table({ head, body, foot }, "—", centered ? "centered" : "")}
   ${sections.map((sec) => `<h3>${esc(sec.heading)}</h3>${table(sec, sec.emptyText)}`).join("")}`,
     landscape
   );

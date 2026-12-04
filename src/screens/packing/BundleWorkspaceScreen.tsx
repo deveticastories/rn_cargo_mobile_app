@@ -9,13 +9,18 @@
  *   Ready to ship (booking is "Ready to Ship"): pick a bundle without a packing
  *   list and Save it straight to cargo-backend. Once every bundle has one, the
  *   booking's package list is marked Added (and it shows up in Ready to stuff).
+ *
+ *   A bundle gets its barcode (booking ID + "_" + 2-digit bundle no, e.g.
+ *   BK1023_01) once it's confirmed — Repacking: after Confirm; Package ready:
+ *   once its packing list is saved. Each barcode can be downloaded as a label.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, CheckCircle2, ChevronLeft, Copy, Download, Plus, Save, X } from "lucide-react-native";
 import { errorMessage } from "@/api/client";
 import { showError } from "@/components/AppAlert";
+import { Barcode } from "@/components/Barcode";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge, Card, Chip, IconButton, SectionTitle } from "@/components/primitives";
@@ -37,6 +42,7 @@ import { MASTERS, isActive } from "@/features/masters/config";
 import { radius } from "@/theme/fonts";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { Booking } from "@/types";
+import { bundleBarcodeId, bundleBarcodeText, downloadBarcodeLabelsPdf } from "@/utils/barcode";
 import { fullDate } from "@/utils/format";
 import { downloadPackingListPdf } from "@/utils/tablePdf";
 
@@ -163,7 +169,6 @@ function BundleWorkspace({
   const fabrics = useAppSelector((s) => s.masters.fabrics.items);
   const units = useAppSelector((s) => s.masters.units.items);
   const packing = useAppSelector(selectPackingByBooking);
-  const packages = useAppSelector((s) => s.containers.packages);
   const lookup = useCustomerLookup();
 
   const [bookingId, setBookingId] = useState(initialId ?? "");
@@ -217,10 +222,14 @@ function BundleWorkspace({
   );
   const bookingOptions = eligible.map((b) => ({ value: b.id, label: b.code, sublabel: `${b.sender.name} → ${b.receiver.name}` }));
 
-  // Bundle mark ID of each saved bundle of this booking, by bundle no. Unsaved bundles have no mark yet.
-  const markByBundleNo = useMemo(() => bundleMarks(packages, bookingId), [packages, bookingId]);
-  // Popup after a save: each saved bundle with its mark ID and the items added.
-  const [savedPopup, setSavedPopup] = useState<{ title: string; message: string; bundles: { bundleNo: number; mark?: number; lines: PopupLine[] }[] } | null>(null);
+  // Barcode ID of a bundle of this booking (shown only once the bundle is confirmed).
+  const barcodeOf = (bundleNo: number) => (booking ? bundleBarcodeId(booking.code, bundleNo) : "");
+  // Popup after a save: each saved bundle with its barcode and the items added.
+  // `grid`: after repacking is confirmed — every bundle's barcode, small, with Download all.
+  const [savedPopup, setSavedPopup] = useState<{ title: string; message: string; grid?: boolean; bundles: { bundleNo: number; barcode: string; lines: PopupLine[] }[] } | null>(null);
+  const { height: screenHeight } = useWindowDimensions();
+  // Which barcode label is being downloaded: a bundle no, "all", or null.
+  const [printing, setPrinting] = useState<number | "all" | null>(null);
   const popupLines = (lines: DraftBundle["lines"]): PopupLine[] =>
     lines.filter(hasData).map((l) => ({ product: [productName(l.product), fabricName(l.fabric)].filter(Boolean).join(" · "), qty: withUnit(l.qty || "1", l.unit) }));
   const savedNos = useMemo(() => new Set(saved?.bundles.map((b) => b.bundleNo) ?? []), [saved]);
@@ -308,6 +317,17 @@ function BundleWorkspace({
     setDraft((d) => (d ? { ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) } : d));
   };
 
+  // Where each part of the form sits in the scroll view, so a failed Confirm can scroll to it.
+  const scrollRef = useRef<ScrollView>(null);
+  const sectionY = useRef<Record<"draft" | "repackedBy", number>>({ draft: 0, repackedBy: 0 });
+  const trackY = (key: "draft" | "repackedBy") => (e: LayoutChangeEvent) => {
+    sectionY.current[key] = e.nativeEvent.layout.y;
+  };
+  const scrollToSection = (key: "top" | "draft" | "repackedBy") => {
+    // Next frame, so a message that just appeared above has been laid out.
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: key === "top" ? 0 : Math.max(0, sectionY.current[key] - 12), animated: true }));
+  };
+
   const saveDraft = async () => {
     if (!draft || !booking || saving) return;
     setNotice(null);
@@ -338,14 +358,13 @@ function BundleWorkspace({
       setSaved(list);
       const complete = list.bundles.length >= needed(booking);
       if (complete) await bookingService.markPackageListAdded(booking.id).catch(() => {});
-      const [containersRes] = await Promise.all([dispatch(fetchContainers()), dispatch(fetchBookings())]);
-      const freshPackages = fetchContainers.fulfilled.match(containersRes) ? containersRes.payload.packages : packages;
-      // Like the web: a popup with the saved bundle's mark ID and what was added.
-      const mark = bundleMarks(freshPackages, booking.id).get(draft.bundleNo);
+      await Promise.all([dispatch(fetchContainers()), dispatch(fetchBookings())]);
+      // Like the web: a popup with the saved bundle's barcode and what was added.
+      const barcode = barcodeOf(draft.bundleNo);
       setSavedPopup({
-        title: mark !== undefined ? `Bundle mark ID ${mark}` : "Bundle mark ID pending",
+        title: barcode,
         message: `Bundle ${draft.bundleNo} saved`,
-        bundles: [{ bundleNo: draft.bundleNo, mark, lines: popupLines(draft.lines) }],
+        bundles: [{ bundleNo: draft.bundleNo, barcode, lines: popupLines(draft.lines) }],
       });
       const done = new Set(list.bundles.map((b) => b.bundleNo));
       const next = bundleNos.find((n) => !done.has(n));
@@ -362,10 +381,20 @@ function BundleWorkspace({
   const confirmRepack = async () => {
     if (!booking || saving) return;
     setTriedConfirm(true);
-    if (draft) return setError(`Save or discard Bundle ${draft.bundleNo} before confirming.`);
-    if (staged.length === 0) return setError("Create and save at least one bundle before confirming.");
+    // A failed check scrolls to what needs fixing.
+    if (draft) {
+      scrollToSection("draft");
+      return setError(`Save or discard Bundle ${draft.bundleNo} before confirming.`);
+    }
+    if (staged.length === 0) {
+      scrollToSection("repackedBy");
+      return setError("Create and save at least one bundle before confirming.");
+    }
     const who = repackedByError(repackedBy);
-    if (who) return setError(who);
+    if (who) {
+      scrollToSection("repackedBy");
+      return setError(who);
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -379,13 +408,12 @@ function BundleWorkspace({
       }
       await bookingService.update(booking.id, { bundleCount: staged.length, packingStatus: "Ready to Ship" });
       await bookingService.markPackageListAdded(booking.id).catch(() => {});
-      const [, containersRes] = await Promise.all([dispatch(fetchBookings()), dispatch(fetchContainers())]);
-      const freshPackages = fetchContainers.fulfilled.match(containersRes) ? containersRes.payload.packages : packages;
-      const marks = bundleMarks(freshPackages, booking.id);
+      await Promise.all([dispatch(fetchBookings()), dispatch(fetchContainers())]);
       setSavedPopup({
         title: "Repacking confirmed",
+        grid: true,
         message: `${staged.length} bundle${staged.length === 1 ? "" : "s"} saved`,
-        bundles: staged.map((b) => ({ bundleNo: b.bundleNo, mark: marks.get(b.bundleNo), lines: popupLines(b.lines) })),
+        bundles: staged.map((b) => ({ bundleNo: b.bundleNo, barcode: barcodeOf(b.bundleNo), lines: popupLines(b.lines) })),
       });
       setRepackDone(true);
       setNotice(`Repacking confirmed: saved ${staged.length} bundle${staged.length === 1 ? "" : "s"} for ${booking.code}. It's now package ready.`);
@@ -427,6 +455,51 @@ function BundleWorkspace({
     }
   };
 
+  // Confirmed bundles, which have barcodes: repacking → every staged bundle once Confirm succeeded;
+  // package ready → each bundle whose packing list is saved.
+  const barcodeNos = mode === "repack" ? (repackDone ? staged.map((b) => b.bundleNo) : []) : bundleNos.filter((n) => savedNos.has(n));
+  const totalBundles = mode === "repack" ? staged.length : bundleNos.length;
+
+  /**
+   * What a bundle's barcode holds: bundle number, booking ID and date, sender, receiver and
+   * products. `lines`: the items shown in a save popup; otherwise the bundle's saved items.
+   */
+  const barcodeDataOf = (bundleNo: number, lines?: PopupLine[]): string => {
+    if (!booking) return "";
+    const items = lines ?? popupLines(copySources.find((b) => b.bundleNo === bundleNo)?.lines ?? []);
+    return bundleBarcodeText({
+      barcodeId: barcodeOf(bundleNo),
+      bundleNo,
+      bundleCount: Math.max(totalBundles, bundleNo),
+      bookingCode: booking.code,
+      bookingDate: fullDate(booking.date),
+      sender: [booking.sender.name, lookup.senderPlace(booking)].filter(Boolean).join(", "),
+      receiver: [booking.receiver.name, lookup.receiverPlace(booking)].filter(Boolean).join(", "),
+      products: items.map((l) => ({ name: l.product, qty: l.qty })),
+    });
+  };
+
+  // A bundle's items as shown in the open save popup, if it's there (newer than the saved list).
+  const popupLinesOf = (bundleNo: number) => savedPopup?.bundles.find((b) => b.bundleNo === bundleNo)?.lines;
+
+  /** Downloads the label PDF of one bundle's barcode, or of all of them. */
+  const downloadBarcodes = async (which: number | "all") => {
+    const nos = which === "all" ? barcodeNos : [which];
+    if (!booking || nos.length === 0 || printing !== null) return;
+    setPrinting(which);
+    try {
+      await downloadBarcodeLabelsPdf(
+        which === "all" ? `${booking.code}-barcodes.pdf` : `${barcodeOf(which)}-barcode.pdf`,
+        { code: booking.code, date: fullDate(booking.date), sender: booking.sender.name, receiver: booking.receiver.name },
+        nos.map((n) => ({ barcodeId: barcodeOf(n), bundleNo: n, bundleCount: totalBundles, data: barcodeDataOf(n, popupLinesOf(n)) }))
+      );
+    } catch (e) {
+      showError("Couldn't create the barcode label", e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setPrinting(null);
+    }
+  };
+
   const title = mode === "repack" ? "Repacking" : "Package ready";
 
   return (
@@ -444,7 +517,7 @@ function BundleWorkspace({
       />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {/* Opened from a booking, the workspace works on that booking only. */}
           {initialId ? (
             <TextField
@@ -469,8 +542,9 @@ function BundleWorkspace({
             </>
           )}
 
-          {error && <Notice message={error} tone="danger" />}
-          {notice && <SuccessNote text={notice} />}
+          {/* Repacking shows no banners up here: each problem shows next to what needs fixing (see below). */}
+          {mode !== "repack" && error && <Notice message={error} tone="danger" />}
+          {mode !== "repack" && notice && <SuccessNote text={notice} />}
 
           {!booking ? (
             <Txt size={13} muted align="center" style={{ marginTop: 24 }}>
@@ -523,7 +597,7 @@ function BundleWorkspace({
                           key={n}
                           n={n}
                           saved={savedNos.has(n)}
-                          mark={markByBundleNo.get(n)}
+                          barcode={savedNos.has(n) ? barcodeOf(n) : ""}
                           active={draft?.bundleNo === n}
                           onPress={() => {
                             setNotice(null);
@@ -537,7 +611,30 @@ function BundleWorkspace({
                 </>
               )}
 
+              {barcodeNos.length > 0 && (
+                <Card style={{ marginBottom: 14 }}>
+                  <View style={styles.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Txt size={13} weight="semibold">
+                        Bundle barcodes
+                      </Txt>
+                      <Txt size={12} muted>
+                        {barcodeNos.length} barcode{barcodeNos.length === 1 ? "" : "s"} for {booking.code}
+                      </Txt>
+                    </View>
+                    {barcodeNos.length > 1 && (
+                      <Button title="Download all" icon={Download} variant="secondary" height={38} loading={printing === "all"} onPress={() => downloadBarcodes("all")} />
+                    )}
+                  </View>
+                  {barcodeNos.map((n) => (
+                    <BarcodeRow key={n} bundleNo={n} barcode={barcodeOf(n)} data={barcodeDataOf(n)} downloading={printing === n} onDownload={() => downloadBarcodes(n)} />
+                  ))}
+                </Card>
+              )}
+
               {draft ? (
+                <View onLayout={trackY("draft")}>
+                {mode === "repack" && error ? <Notice message={error} tone="danger" /> : null}
                 <DraftEditor
                   draft={draft}
                   mode={mode}
@@ -565,6 +662,7 @@ function BundleWorkspace({
                   onSave={saveDraft}
                   saving={saving}
                 />
+                </View>
               ) : mode === "ready" ? (
                 <Txt size={13} muted align="center" style={{ marginVertical: 12 }}>
                   {allPacked ? "Every bundle has its packing list." : "Select another bundle above to add its packing list."}
@@ -572,7 +670,10 @@ function BundleWorkspace({
               ) : null}
 
               {mode === "repack" && (
-                <Card style={{ marginTop: 14 }}>
+                <View style={{ marginTop: 14 }} onLayout={trackY("repackedBy")}>
+                {/* Confirm problems other than "Repacked by" (which shows under its field), e.g. no bundles yet or a failed save. */}
+                {!draft && error && error !== repackedByError(repackedBy) ? <Notice message={error} tone="danger" /> : null}
+                <Card>
                   <Txt size={12} muted>
                     Bundle count
                   </Txt>
@@ -588,13 +689,14 @@ function BundleWorkspace({
                     error={triedConfirm || (staged.length > 0 && repackedBy !== "") ? repackedByError(repackedBy) : null}
                   />
                 </Card>
+                </View>
               )}
 
               {added.length > 0 && (
                 <View style={{ marginTop: 18 }}>
                   <SectionTitle title={mode === "repack" ? "Added bundles" : "Added items"} />
                   {added.map((b) => (
-                    <AddedBundle key={b.bundleNo} bundleNo={b.bundleNo} mark={markByBundleNo.get(b.bundleNo)} lines={b.lines} />
+                    <AddedBundle key={b.bundleNo} bundleNo={b.bundleNo} barcode={barcodeNos.includes(b.bundleNo) ? barcodeOf(b.bundleNo) : ""} lines={b.lines} />
                   ))}
                 </View>
               )}
@@ -609,7 +711,6 @@ function BundleWorkspace({
             ) : (
               <Button
                 title={saving && !draft ? "Saving…" : "Confirm"}
-                icon={CheckCircle2}
                 onPress={confirmRepack}
                 loading={saving}
                 disabled={staged.length === 0}
@@ -637,22 +738,55 @@ function BundleWorkspace({
         onConfirm={() => setSavedPopup(null)}
         onCancel={() => setSavedPopup(null)}
       >
-        <ScrollView style={{ alignSelf: "stretch", maxHeight: 320, marginTop: 14 }}>
+        {savedPopup?.grid ? (
+          <View style={{ alignSelf: "stretch", marginTop: 14 }}>
+            {savedPopup.bundles.length > 1 && (
+              <Button
+                title={`Download all (${savedPopup.bundles.length})`}
+                icon={Download}
+                variant="secondary"
+                height={42}
+                loading={printing === "all"}
+                onPress={() => downloadBarcodes("all")}
+                style={{ marginBottom: 10 }}
+              />
+            )}
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: Math.max(200, screenHeight * 0.45) }} contentContainerStyle={styles.barcodeGrid}>
+              {savedPopup.bundles.map((b) => (
+                <View key={b.bundleNo} style={[styles.barcodeTile, { borderColor: t.border }]}>
+                  <View style={styles.addedHead}>
+                    <Txt size={11} muted weight="semibold">
+                      Bundle {b.bundleNo}
+                    </Txt>
+                    {printing === b.bundleNo ? (
+                      <ActivityIndicator size="small" color={t.primary} />
+                    ) : (
+                      <Pressable onPress={() => downloadBarcodes(b.bundleNo)} hitSlop={10} accessibilityLabel={`Download barcode ${b.barcode}`}>
+                        <Download size={16} color={t.primary} />
+                      </Pressable>
+                    )}
+                  </View>
+                  <Barcode value={b.barcode} data={barcodeDataOf(b.bundleNo, b.lines)} showValue={false} style={{ marginTop: 4, padding: 4 }} />
+                  <Txt mono size={10.5} weight="bold" align="center" numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 3 }}>
+                    {b.barcode}
+                  </Txt>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : (
+        <ScrollView showsVerticalScrollIndicator={false} style={{ alignSelf: "stretch", maxHeight: 320, marginTop: 14 }}>
           {savedPopup?.bundles.map((b) => (
             <View key={b.bundleNo} style={[styles.popupBundle, { borderColor: t.border }]}>
               <View style={styles.addedHead}>
-                <View>
-                  <Txt size={11} muted uppercase weight="semibold">
-                    Bundle mark ID
-                  </Txt>
-                  <Txt mono size={26} weight="bold" color={t.code}>
-                    {b.mark ?? "—"}
-                  </Txt>
-                </View>
+                <Txt size={11} muted uppercase weight="semibold">
+                  Barcode
+                </Txt>
                 <Txt size={12.5} muted weight="semibold">
                   Bundle {b.bundleNo}
                 </Txt>
               </View>
+              <BarcodeRow bundleNo={b.bundleNo} barcode={b.barcode} data={barcodeDataOf(b.bundleNo, b.lines)} downloading={printing === b.bundleNo} onDownload={() => downloadBarcodes(b.bundleNo)} compact />
               {b.lines.map((l, i) => (
                 <View key={i} style={styles.popupLine}>
                   <Txt size={13} style={{ flex: 1 }} numberOfLines={2}>
@@ -666,6 +800,7 @@ function BundleWorkspace({
             </View>
           ))}
         </ScrollView>
+        )}
       </ConfirmDialog>
     </Screen>
   );
@@ -707,7 +842,7 @@ function DraftEditor({
   const t = useTheme();
   return (
     <Card>
-      <Txt size={15} weight="bold" style={{ marginBottom: 12 }}>
+      <Txt size={15} weight="bold" style={{ marginBottom: 10 }}>
         Packing list — Bundle {draft.bundleNo}
       </Txt>
       {copySources.length > 0 && (
@@ -784,29 +919,15 @@ function DraftEditor({
 
 type PopupLine = { product: string; qty: string };
 
-/** Bundle mark IDs of one booking's saved bundles, by bundle no — every saved bundle across all packing lists numbered in id order, like the web. */
-function bundleMarks(packages: { booking: string; bundles: { id: string; bundleNo: number }[] }[], bookingId: string): Map<number, number> {
-  const markOf = new Map(
-    packages
-      .flatMap((p) => p.bundles.map((x) => x.id))
-      .filter(Boolean)
-      .sort()
-      .map((id, i) => [id, i + 1] as const)
-  );
-  const own = packages.find((p) => p.booking === bookingId)?.bundles ?? [];
-  return new Map(own.map((b) => [b.bundleNo, markOf.get(b.id)]).filter((e): e is [number, number] => e[1] !== undefined));
-}
-
-function BundleChip({ n, saved, mark, active, onPress }: { n: number; saved: boolean; mark?: number; active: boolean; onPress: () => void }) {
+function BundleChip({ n, saved, barcode, active, onPress }: { n: number; saved: boolean; barcode: string; active: boolean; onPress: () => void }) {
   const t = useTheme();
-  if (!saved) return <Chip label={`Bundle ${n}`} active={active} onPress={onPress} />;
+  if (!saved) return <Chip label={barcode || `Bundle ${n}`} active={active} onPress={onPress} />;
   // Saved bundles can't be picked again, same as the web's "(saved)" options.
   return (
-    <View style={[styles.savedChip, { borderColor: t.border, backgroundColor: t.tones.success.bg }]} accessibilityLabel={`Bundle ${n}, saved${mark ? `, mark ${mark}` : ""}`}>
+    <View style={[styles.savedChip, { borderColor: t.border, backgroundColor: t.tones.success.bg }]} accessibilityLabel={`Bundle ${n}, saved, barcode ${barcode}`}>
       <Check size={13} color={t.tones.success.fg} strokeWidth={2.6} />
       <Txt size={13} weight="semibold" color={t.tones.success.fg}>
-        Bundle {n}
-        {mark !== undefined ? ` · Mark ${mark}` : ""}
+        {barcode || `Bundle ${n}`}
       </Txt>
     </View>
   );
@@ -814,12 +935,12 @@ function BundleChip({ n, saved, mark, active, onPress }: { n: number; saved: boo
 
 function AddedBundle({
   bundleNo,
-  mark,
+  barcode,
   lines,
 }: {
   bundleNo: number;
-  /** Bundle mark ID, once the bundle is saved. */
-  mark?: number;
+  /** The bundle's barcode ID once confirmed; "" before. */
+  barcode: string;
   lines: { product: string; fabric: string; qty: string; description: string }[];
 }) {
   const t = useTheme();
@@ -829,7 +950,7 @@ function AddedBundle({
         <Txt size={13.5} weight="bold">
           Bundle {bundleNo}
         </Txt>
-        {mark !== undefined && <Badge label={`Mark ${mark}`} tone="info" size="sm" />}
+        {barcode ? <Badge label={barcode} tone="info" size="sm" /> : null}
       </View>
       {lines.length === 0 ? (
         <Txt size={12.5} muted>
@@ -858,6 +979,44 @@ function AddedBundle({
   );
 }
 
+/** One confirmed bundle's barcode with its download button beside it. */
+function BarcodeRow({
+  bundleNo,
+  barcode,
+  data,
+  downloading,
+  onDownload,
+  compact = false,
+}: {
+  bundleNo: number;
+  barcode: string;
+  /** What the barcode holds. */
+  data: string;
+  downloading: boolean;
+  onDownload: () => void;
+  /** Inside the saved popup: no bundle heading (the popup shows it). */
+  compact?: boolean;
+}) {
+  const t = useTheme();
+  return (
+    <View style={[styles.barcodeRow, { borderColor: t.border }, compact && { marginTop: 6 }]}>
+      <View style={{ flex: 1 }}>
+        {!compact && (
+          <Txt size={12} muted weight="semibold" style={{ marginBottom: 4 }}>
+            Bundle {bundleNo}
+          </Txt>
+        )}
+        <Barcode value={barcode} data={data} />
+      </View>
+      {downloading ? (
+        <ActivityIndicator color={t.primary} style={{ width: 40 }} />
+      ) : (
+        <IconButton icon={Download} onPress={onDownload} accessibilityLabel={`Download barcode ${barcode}`} />
+      )}
+    </View>
+  );
+}
+
 function SuccessNote({ text }: { text: string }) {
   const t = useTheme();
   return (
@@ -880,5 +1039,8 @@ const styles = StyleSheet.create({
   popupLine: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 6 },
   savedChip: { flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, marginRight: 8 },
   note: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, borderRadius: 10, marginBottom: 12 },
+  barcodeGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 8 },
+  barcodeTile: { width: "48.5%", borderWidth: 1, borderRadius: radius.md, padding: 6 },
+  barcodeRow: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: radius.md, padding: 8, marginTop: 10 },
   footer: { paddingHorizontal: 20, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
 });

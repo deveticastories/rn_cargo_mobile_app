@@ -137,7 +137,7 @@ export function DeliveryNotesScreen() {
   return (
     <Screen>
       <LargeHeader title="Delivery notes" />
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         ref={scrollRef}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}

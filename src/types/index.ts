@@ -135,12 +135,17 @@ export interface DailyExpense {
   description?: string;
 }
 
+/** Who a petty-cash fund is given to (the web console's two choices). */
+export const FUND_ASSIGNEES = ["Our Pickup Boy", "Other"] as const;
+export type FundAssignee = (typeof FUND_ASSIGNEES)[number];
+
 export interface CreditNoteEntry {
   id: string;
   code: string;
   date: string;
   amount: number;
   description?: string;
+  assigned: FundAssignee;
 }
 
 export type LoadStatus = "idle" | "loading" | "succeeded" | "failed";

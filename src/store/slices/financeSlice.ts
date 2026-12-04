@@ -1,6 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { errorMessage } from "@/api/client";
-import { financeService } from "@/services/financeService";
+import { financeService, type FundInput } from "@/services/financeService";
 import type { CreditNoteEntry, DailyExpense, Invoice, LoadStatus, ReceiptEntry } from "@/types";
 import { createAppAsyncThunk } from "../thunk";
 import { cacheHydrated } from "../cacheActions";
@@ -62,18 +62,29 @@ export const addExpense = createAppAsyncThunk(
   }
 );
 
-/** Adds money to petty cash (a credit note), then re-reads the finance lists. */
+/** Adds money to petty cash (a credit note), or edits a fund entry when `id` is given, then re-reads the finance lists. */
 export const addFund = createAppAsyncThunk(
   "finance/addFund",
-  async (body: { amount: number; description?: string }, { dispatch, rejectWithValue }) => {
+  async ({ id, ...body }: FundInput & { id?: string }, { dispatch, rejectWithValue }) => {
     try {
-      await financeService.createCreditNote(body);
+      if (id) await financeService.updateCreditNote(id, body);
+      else await financeService.createCreditNote(body);
       await dispatch(fetchFinance());
     } catch (err) {
-      return rejectWithValue(errorMessage(err, "Couldn't add the fund."));
+      return rejectWithValue(errorMessage(err, id ? "Couldn't save the fund entry." : "Couldn't add the fund."));
     }
   }
 );
+
+/** Deletes a fund entry, then re-reads the finance lists. */
+export const deleteFund = createAppAsyncThunk("finance/deleteFund", async (id: string, { dispatch, rejectWithValue }) => {
+  try {
+    await financeService.deleteCreditNote(id);
+    await dispatch(fetchFinance());
+  } catch (err) {
+    return rejectWithValue(errorMessage(err, "Couldn't delete the fund entry."));
+  }
+});
 
 const financeSlice = createSlice({
   name: "finance",

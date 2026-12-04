@@ -65,7 +65,7 @@ export function ReceiptsScreen({ navigation }: MoreScreenProps<"Receipts">) {
       {status === "loading" && rows.length === 0 ? (
         <LoadingView label="Loading receipts…" />
       ) : (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           data={data}
           keyExtractor={(row) => row.receipt.id}
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, flexGrow: 1 }}

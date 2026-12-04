@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Check, Trash2, Wallet, X } from "lucide-react-native";
+import { Trash2, Wallet, X } from "lucide-react-native";
 import { showAlert } from "@/components/AppAlert";
 import { showErrorToast } from "@/components/AppToast";
 import { Button } from "@/components/Button";
@@ -13,12 +13,12 @@ import { Segmented } from "@/components/Segmented";
 import { SelectField } from "@/components/SelectSheet";
 import { TextField } from "@/components/TextField";
 import { Txt } from "@/components/Txt";
-import { MASTERS, docToFormValues, validateForm, type FieldDef, type FormContext } from "@/features/masters/config";
+import { MASTERS, docToFormValues, validateForm, type FieldDef, type FormContext, type FormPick } from "@/features/masters/config";
 import type { RootScreenProps } from "@/navigation/types";
-import { str } from "@/services/mappers";
+import { refField, str } from "@/services/mappers";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { selectPickupMode } from "@/store/slices/authSlice";
-import { deleteMaster, fetchMasterItem, saveMaster } from "@/store/slices/mastersSlice";
+import { deleteMaster, fetchMaster, fetchMasterItem, saveMaster } from "@/store/slices/mastersSlice";
 import { ensureMaster } from "@/store/ensure";
 import type { RootState } from "@/store";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -45,7 +45,11 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
   });
   // The record as loaded, so locked fields are decided by what's saved, not what's typed.
   const pickupMode = useAppSelector(selectPickupMode);
-  const ctx = useMemo<FormContext>(() => ({ isEdit, initial: docToFormValues(def, doc), doc, pickupMode }), [isEdit, def, doc, pickupMode]);
+  const records = masters[def.key].items;
+  const ctx = useMemo<FormContext>(
+    () => ({ isEdit, initial: docToFormValues(def, doc), doc, pickupMode, records }),
+    [isEdit, def, doc, pickupMode, records]
+  );
   const locked = def.locked?.(ctx) ?? null;
   const notice = locked ?? def.notice?.(ctx) ?? null;
   // An option change waiting for the user to confirm it.
@@ -69,7 +73,9 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
   }, [dispatch, def, isEdit, route.params.id]);
 
   useEffect(() => {
-    def.dependsOn?.forEach((k) => dispatch(ensureMaster(k)));
+    def.dependsOn?.forEach((k) => dispatch(def.refreshOnOpen?.includes(k) ? fetchMaster(k) : ensureMaster(k)));
+    // Rules across this module's records (e.g. unique LR numbers) need its list too.
+    dispatch(ensureMaster(def.key));
   }, [dispatch, def]);
 
   // Ref defaults need their master's records, which may still be loading when the form opens.
@@ -86,13 +92,61 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
     });
   }, [isEdit, def, masters]);
 
-  const set = (key: string, value: string) => setValues((v) => ({ ...v, [key]: value }));
+  /** The options of a field whose list comes from the record picked in another field (Location ← Country). */
+  const childOptions = (f: FieldDef, vals: Record<string, string>): string[] | null => {
+    const src = f.optionsFrom;
+    if (!src) return null;
+    const parent = masters[src.master].items.find((d) => d._id === vals[src.parent]);
+    const list = parent?.[src.listKey];
+    return Array.isArray(list) ? list.map((x) => str(x).trim()).filter(Boolean) : [];
+  };
+  /** Current values plus record lookups, for ref filters that depend on another field. */
+  const pickFor = (vals: Record<string, string>): FormPick => ({
+    values: vals,
+    lookup: (master, id) => (id ? masters[master].items.find((d) => d._id === id) : undefined),
+  });
+  /** The records a ref field can offer right now. */
+  const refSource = (f: FieldDef, vals: Record<string, string>) => {
+    const ref = f.ref!;
+    if (ref.after && !vals[ref.after]) return [];
+    return masters[ref.master].items.filter((d) => d.status !== false && (!ref.filter || ref.filter(d, ctx, pickFor(vals))));
+  };
+  const set = (key: string, value: string) =>
+    setValues((v) => {
+      const next = { ...v, [key]: value };
+      // A new booking (say) clears a delivery partner that doesn't fit it — or, with autoPick, fills in one that does.
+      for (const g of def.fields) {
+        if (g.ref?.after !== key) continue;
+        const fits = refSource(g, next);
+        if (next[g.key] && !fits.some((d) => d._id === next[g.key])) next[g.key] = "";
+        if (!next[g.key] && g.ref.autoPick && fits.length) next[g.key] = fits[0]._id;
+      }
+      // A new Country clears a Location that isn't one of its locations.
+      for (const g of def.fields) {
+        if (g.optionsFrom?.parent !== key || !next[g.key]) continue;
+        if (!(childOptions(g, next) ?? []).includes(next[g.key])) next[g.key] = "";
+      }
+      return next;
+    });
   /** Picks an option, asking first when the field wants a confirmation. */
   const choose = (f: FieldDef, value: string) => {
     const ask = value !== values[f.key] ? f.confirmChange?.(value, ctx) : null;
     if (ask) setPending({ key: f.key, value, ...ask });
     else set(f.key, value);
   };
+  // autoPick fields whose records arrived after their parent was chosen: fill them in now.
+  useEffect(() => {
+    if (locked) return;
+    for (const f of def.fields) {
+      const ref = f.ref;
+      if (!ref?.autoPick || !ref.after || !values[ref.after] || values[f.key]) continue;
+      const first = refSource(f, values)[0];
+      if (first) set(f.key, first._id);
+    }
+    // refSource reads the masters; re-check when they load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masters, values, def, locked]);
+
   const visibleFields = useMemo(
     () => def.fields.filter((f) => (!f.visibleWhen || f.visibleWhen(values)) && !f.hidden?.(ctx)),
     [def, values, ctx]
@@ -124,12 +178,38 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
   const renderField = (f: FieldDef) => {
     const label = f.required ? f.label : `${f.label} (optional)`;
     const value = values[f.key] ?? "";
+    if (f.fixedValue !== undefined) {
+      return <TextField key={f.key} label={f.label} value={f.fixedValue} editable={false} />;
+    }
     if (locked || f.readOnly?.(ctx)) {
-      const shown = f.type === "ref" && f.ref ? str(masters[f.ref.master].items.find((d) => d._id === value)?.[f.ref.labelKey]) : value;
+      const ref = f.ref;
+      const found = ref ? masters[ref.master].items.find((d) => d._id === value) : undefined;
+      const shown =
+        f.type === "ref" && ref
+          ? (found ? (ref.label ? ref.label(found) : str(found[ref.labelKey])) : "") || str(refField(doc?.[f.key], ref.labelKey))
+          : value;
       return <TextField key={f.key} label={f.label} value={shown || "—"} editable={false} hint={locked ? undefined : "Can't be changed here."} />;
     }
     if (f.finalValue && value === f.finalValue) {
       return <TextField key={f.key} label={f.label} value={value} editable={false} hint="Can't be changed back once confirmed." />;
+    }
+    if (f.type === "select" && f.optionsFrom) {
+      const parentField = def.fields.find((g) => g.key === f.optionsFrom!.parent);
+      const parentChosen = Boolean(values[f.optionsFrom.parent]);
+      const names = [...new Set(childOptions(f, values) ?? [])];
+      // A value saved before (e.g. typed in by hand) still shows until it's changed.
+      if (value && !names.includes(value)) names.unshift(value);
+      return (
+        <SelectField
+          key={f.key}
+          label={label}
+          placeholder={parentChosen ? `Choose ${f.label.toLowerCase()}` : `Choose ${parentField?.label.toLowerCase() ?? "the field above"} first`}
+          value={value}
+          onChange={(v) => choose(f, v)}
+          options={parentChosen ? names.map((n) => ({ value: n, label: n })) : []}
+          emptyText={parentChosen ? f.optionsFrom.emptyText ?? "Nothing to choose yet." : `Choose a ${parentField?.label.toLowerCase() ?? "value above"} first.`}
+        />
+      );
     }
     if (f.type === "select" && f.choicesFrom) {
       const src = f.choicesFrom;
@@ -178,15 +258,24 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
       );
     }
     if (f.type === "ref" && f.ref) {
-      const source = masters[f.ref.master].items.filter((d) => d.status !== false && (!f.ref!.filter || f.ref!.filter(d, ctx)));
+      const ref = f.ref;
+      const waiting = Boolean(ref.after && !values[ref.after]);
+      const parentLabel = def.fields.find((g) => g.key === ref.after)?.label.toLowerCase() ?? "the field above";
+      const source = refSource(f, values);
+      const options = source.map((d) => ({ value: d._id, label: ref.label ? ref.label(d) : str(d[ref.labelKey]) }));
+      // A saved choice that's no longer in the list (e.g. a booking that has moved on) still shows, from the record itself.
+      if (value && !options.some((o) => o.value === value)) {
+        options.unshift({ value, label: str(refField(doc?.[f.key], ref.labelKey)) || value });
+      }
       return (
         <SelectField
           key={f.key}
           label={label}
           value={value}
           onChange={(v) => set(f.key, v)}
-          options={source.map((d) => ({ value: d._id, label: str(d[f.ref!.labelKey]) }))}
-          emptyText={`No ${MASTERS[f.ref.master].title.toLowerCase()} yet — add one under More first.`}
+          options={options}
+          placeholder={waiting ? `Choose ${parentLabel} first` : undefined}
+          emptyText={waiting ? `Choose ${parentLabel} first.` : ref.emptyText ?? `No ${MASTERS[ref.master].title.toLowerCase()} yet — add one under More first.`}
         />
       );
     }
@@ -195,10 +284,10 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
         key={f.key}
         label={label}
         value={value}
-        onChangeText={(v) => set(f.key, v)}
+        onChangeText={(v) => set(f.key, f.sanitize ? f.sanitize(v) : v)}
         placeholder={f.placeholder ?? (f.type === "date" ? "YYYY-MM-DD" : undefined)}
         keyboardType={f.type === "number" ? "numeric" : f.type === "phone" ? "phone-pad" : f.type === "email" ? "email-address" : "default"}
-        autoCapitalize={f.type === "email" || f.type === "password" ? "none" : "sentences"}
+        autoCapitalize={f.type === "email" || f.type === "password" ? "none" : f.sanitize ? "characters" : "sentences"}
         secureToggle={f.type === "password"}
         hint={f.type === "password" && isEdit ? "Leave blank to keep the current password." : f.hint}
       />
@@ -213,7 +302,7 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
         right={isEdit && (!doc || !def.canDelete || def.canDelete(doc)) ? <IconButton icon={Trash2} onPress={remove} accessibilityLabel={`Delete ${def.singular}`} /> : undefined}
       />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {isEdit && !doc && <Notice message="This record is no longer in the list — it may have been deleted." />}
           {notice && <Notice message={notice} />}
           {def.autoCode && !isEdit && (
@@ -225,7 +314,7 @@ export function MasterFormScreen({ navigation, route }: RootScreenProps<"MasterF
         </ScrollView>
         {!locked && (
           <View style={[styles.footer, { backgroundColor: t.bg, paddingBottom: insets.bottom + 12 }]}>
-            <Button title={isEdit ? "Save changes" : `Create ${def.singular}`} icon={Check} onPress={save} loading={saving || loadingDoc} />
+            <Button title={isEdit ? "Save changes" : `Create ${def.singular}`} onPress={save} loading={saving || loadingDoc} />
           </View>
         )}
       </KeyboardAvoidingView>

@@ -9,8 +9,6 @@ import {
   ClipboardList,
   FileText,
   Ship,
-  TrendingDown,
-  TrendingUp,
   Truck,
   Users,
   Wallet,
@@ -27,7 +25,13 @@ import { useTabScrollReset } from "@/hooks/useTabScrollReset";
 import type { TabScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { selectFinanceMode, selectPickupMode } from "@/store/slices/authSlice";
-import { cutOffLabel, selectBookingStats, selectBookingsSorted, selectNextContainer, selectReceiptRows, selectReceivables } from "@/store/selectors";
+import {
+  selectBookingStats,
+  selectBookingsSorted,
+  selectReceiptRows,
+  selectReceivables,
+  selectUnstuffedContainers,
+} from "@/store/selectors";
 import { fetchBookings } from "@/store/slices/bookingsSlice";
 import { fetchContainers } from "@/store/slices/containersSlice";
 import { fetchFinance } from "@/store/slices/financeSlice";
@@ -37,7 +41,7 @@ import { num, refField, str } from "@/services/mappers";
 import type { Tone } from "@/theme/palette";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { BackendDoc, Container } from "@/types";
-import { daysFromToday, greeting, isSameMonth, longToday, money, monthLabel, shortDate } from "@/utils/format";
+import { greeting, isSameMonth, longToday, money, monthLabel, shortDate } from "@/utils/format";
 
 type IconType = React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 
@@ -53,8 +57,8 @@ export function DashboardScreen({ navigation }: TabScreenProps<"Home">) {
   const containers = useAppSelector((s) => s.containers.items);
   const expenses = useAppSelector((s) => s.finance.expenses);
   const team = useAppSelector((s) => s.masters.team.items);
-  const nextContainer = useAppSelector(selectNextContainer);
   const receivables = useAppSelector(selectReceivables);
+  // Recent receipts stay unfiltered: every receipt, whatever the receiver's country.
   const recentReceipts = useAppSelector(selectReceiptRows).slice(0, 5);
   const financeStatus = useAppSelector((s) => s.finance.status);
   const todayError = useAppSelector((s) => s.finance.error ?? s.containers.error);
@@ -81,7 +85,11 @@ export function DashboardScreen({ navigation }: TabScreenProps<"Home">) {
   const scrollRef = useRef<ScrollView>(null);
   useTabScrollReset(scrollRef);
 
-  const activeContainers = containers.filter((c) => c.status === "Active").length;
+  // Transit role: only active containers nothing has been stuffed into (judged by stuffing records, not just the status).
+  const unstuffed = useAppSelector(selectUnstuffedContainers);
+  const activeContainers = financeMode
+    ? unstuffed.length
+    : containers.filter((c) => c.status !== "Inactive" && c.status !== "Stuffed").length; // not stuffed yet (still loading)
   const monthExpense = expenses.filter((e) => isSameMonth(e.date)).reduce((s, e) => s + e.amount, 0);
   const activeStaff = team.filter((e) => e.status !== false).length;
   const stuffedTotal = stats.counts.stuffed;
@@ -149,14 +157,6 @@ export function DashboardScreen({ navigation }: TabScreenProps<"Home">) {
             <Txt size={44} weight="bold" color="#FFFFFF" style={{ lineHeight: 50 }}>
               {pickupMode ? activePickups.length : stats.total}
             </Txt>
-            {!pickupMode && stats.growth !== null && (
-              <View style={styles.growth}>
-                {stats.growth >= 0 ? <TrendingUp size={12} color="#FFFFFF" /> : <TrendingDown size={12} color="#FFFFFF" />}
-                <Txt size={11.5} weight="semibold" color="#FFFFFF">
-                  {Math.abs(stats.growth)}%
-                </Txt>
-              </View>
-            )}
           </View>
           {/* Booking status tiles (hidden in finance mode) */}
           {pickupMode && (
@@ -237,7 +237,7 @@ export function DashboardScreen({ navigation }: TabScreenProps<"Home">) {
         ) : (
         <View style={styles.grid}>
           {financeMode ? (
-            <NextContainerTile container={nextContainer} />
+            <NextContainerTile container={unstuffed[0]} />
           ) : (
             <TodayTile icon={Boxes} tone="success" value={String(stats.readyBundles)} label="Bundles ready" />
           )}
@@ -405,9 +405,6 @@ function TodayTile({ icon, tone, value, label }: { icon: IconType; tone: Tone; v
 }
 
 function NextContainerTile({ container }: { container?: Container }) {
-  const t = useTheme();
-  const toCutoff = daysFromToday(container?.cutOffDate);
-  const urgent = toCutoff !== null && toCutoff <= 3;
   return (
     <Card style={styles.todayTile}>
       <IconTile icon={Boxes} tone="success" size={34} />
@@ -424,16 +421,12 @@ function NextContainerTile({ container }: { container?: Container }) {
               {container.company}
             </Txt>
           )}
-          <Txt size={12} weight="semibold" color={urgent ? t.tones.danger.fg : t.text} style={{ marginTop: 6 }}>
-            {cutOffLabel(toCutoff)}
+          {/* ETD: leaves Cochin. ETA: reaches the UAE. */}
+          <Txt size={12} muted style={{ marginTop: 6 }}>
+            ETD {container.etdCok ? shortDate(container.etdCok) : "—"}
           </Txt>
-          {!!container.cutOffDate && (
-            <Txt size={12} muted>
-              Cut-off {shortDate(container.cutOffDate)}
-            </Txt>
-          )}
           <Txt size={12} muted>
-            ETD {shortDate(container.etdCok)}
+            ETA {container.etaUae ? shortDate(container.etaUae) : "—"}
           </Txt>
         </>
       ) : (
@@ -452,15 +445,6 @@ const styles = StyleSheet.create({
   hero: { borderRadius: 24, padding: 18, overflow: "hidden" },
   heroWatermark: { position: "absolute", right: 14, top: 0, bottom: 0, justifyContent: "center" },
   heroValue: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
-  growth: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(255,255,255,0.14)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
   heroTiles: { flexDirection: "row", gap: 10, marginTop: 16 },
   heroTile: {
     flex: 1,

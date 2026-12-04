@@ -1,9 +1,10 @@
-/** Profile (Pickup role's last tab) — who's signed in, appearance and log out. */
+/** Profile (Pickup role's last tab) — who's signed in, Wallet and Expenses tiles, appearance and log out. */
 import React, { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Constants from "expo-constants";
-import { LogOut } from "lucide-react-native";
+import { useNavigation } from "@react-navigation/native";
+import { LogOut, Wallet, WalletCards } from "lucide-react-native";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge, Card, IconTile, SectionTitle } from "@/components/primitives";
 import { LargeHeader, Screen } from "@/components/Screen";
@@ -24,6 +25,7 @@ export function ProfileScreen() {
   const themePreference = useAppSelector((s) => s.ui.themePreference);
   const version = Constants.expoConfig?.version ?? "1.0.1";
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const navigation = useNavigation();
 
   return (
     <Screen>
@@ -48,6 +50,24 @@ export function ProfileScreen() {
             </View>
           </View>
         </Card>
+
+        {/* Same tile grid as the More screen's Masters: Wallet and Expenses each open their own screen. */}
+        <SectionTitle title="Masters" />
+        <View style={styles.grid}>
+          <Card style={styles.gridItem} onPress={() => navigation.navigate("Wallet")}>
+            <IconTile icon={WalletCards} tone="success" size={38} />
+            <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
+              Wallet
+            </Txt>
+          </Card>
+          <Card style={styles.gridItem} onPress={() => navigation.navigate("ExpenseList")}>
+            <IconTile icon={Wallet} tone="warning" size={38} />
+            <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
+              Expenses
+            </Txt>
+          </Card>
+          <View style={styles.gridGap} />
+        </View>
 
         <SectionTitle title="Appearance" />
         <Segmented
@@ -92,4 +112,7 @@ const styles = StyleSheet.create({
   profile: { flexDirection: "row", alignItems: "center" },
   avatar: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 12, paddingHorizontal: 14 },
+  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 },
+  gridItem: { width: "31.5%", alignItems: "center", paddingVertical: 16, paddingHorizontal: 6 },
+  gridGap: { width: "31.5%" },
 });

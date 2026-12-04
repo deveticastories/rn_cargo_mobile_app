@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Globe,
   Package,
+  PackageCheck,
   Ruler,
   Shirt,
   Store,
@@ -22,9 +23,9 @@ import { API_ENDPOINTS } from "@/api/endpoints";
 import type { PlaceSeg } from "@/components/Place";
 import type { BackendDoc } from "@/types";
 import type { Tone } from "@/theme/palette";
-import { money } from "@/utils/format";
+import { money, shortDate } from "@/utils/format";
 import { canonicalPlace } from "@/utils/pricing";
-import { refField, str } from "@/services/mappers";
+import { nameOf, refField, refId, str } from "@/services/mappers";
 
 export type MasterKey =
   | "team"
@@ -38,7 +39,10 @@ export type MasterKey =
   | "fabrics"
   | "units"
   | "pickupAssigns"
-  | "preBookings";
+  | "preBookings"
+  | "deliveryAssigns"
+  /** Not a module of its own: the bookings Delivery assign picks from (`/bookings/outside-uae`). */
+  | "outsideUaeBookings";
 
 export type FieldType = "text" | "number" | "email" | "phone" | "password" | "date" | "select" | "ref";
 
@@ -51,8 +55,32 @@ export interface FieldDef {
   options?: string[];
   /** For `select` fields: options are another master's records, saved by their name (not their id). */
   choicesFrom?: { master: MasterKey; labelKey: string };
+  /**
+   * For `select` fields: the options are a list on the record picked in another field — e.g. Location
+   * lists the locations of the Country chosen above. Changing that field clears a value not in its list.
+   */
+  optionsFrom?: { parent: string; master: MasterKey; listKey: string; emptyText?: string };
   /** For `ref` fields: which master the options come from and how to label them. */
-  ref?: { master: MasterKey; labelKey: string; filter?: (doc: BackendDoc, ctx: FormContext) => boolean };
+  ref?: {
+    master: MasterKey;
+    labelKey: string;
+    filter?: (doc: BackendDoc, ctx: FormContext, pick: FormPick) => boolean;
+    /**
+     * Options depend on what's chosen in this other field (filter with `pick`): until it's chosen the list
+     * is empty, and changing it clears a choice that no longer fits.
+     */
+    after?: string;
+    /** With `after`: once that field is chosen, the first fitting record is filled in automatically. */
+    autoPick?: boolean;
+    /** Option text when one field isn't enough (default: the `labelKey` field). */
+    label?: (doc: BackendDoc) => string;
+    /** Shown when there's nothing to pick (default: "No … yet — add one under More first."). */
+    emptyText?: string;
+  };
+  /** Always this value: shown locked, and sent on every save (e.g. a sender's location is always India). */
+  fixedValue?: string;
+  /** Cleans up what's typed, as it's typed (e.g. LR numbers: allowed characters only, upper case). */
+  sanitize?: (value: string) => string;
   /** Only shown when this returns true for the current form values. */
   visibleWhen?: (values: Record<string, string>) => boolean;
   /** Password-style fields: blank on edit means "keep current". */
@@ -75,6 +103,13 @@ export interface FieldDef {
   confirmChange?: (next: string, ctx: FormContext) => { title: string; message: string } | null;
 }
 
+/** The form's current values, and a way to read the record a ref field points at. */
+export interface FormPick {
+  values: Record<string, string>;
+  /** The record of `master` with this id (e.g. the booking chosen above). */
+  lookup: (master: MasterKey, id: string) => BackendDoc | undefined;
+}
+
 /** Whether the form is editing, and the record's values as loaded (empty for a new one). */
 export interface FormContext {
   isEdit: boolean;
@@ -83,6 +118,8 @@ export interface FormContext {
   doc?: BackendDoc;
   /** Signed in with the Pickup role. */
   pickupMode?: boolean;
+  /** This module's saved records, for rules across them (unique values, one assign per booking). */
+  records?: BackendDoc[];
 }
 
 /** Pickup partners that aren't a transport: "Direct to Store" and "Our pickup boy". */
@@ -125,6 +162,8 @@ export interface MasterDef {
   autoCode?: { field: string; prefix: string };
   /** Other masters a ref field needs loaded. */
   dependsOn?: MasterKey[];
+  /** Of those, the ones read again every time the form opens (lists that change outside this module). */
+  refreshOnOpen?: MasterKey[];
   /** Module-specific checks after the per-field ones. */
   validate?: (values: Record<string, string>, ctx: FormContext) => string | null;
   /** Last tweaks to the payload before it's sent. */
@@ -172,6 +211,49 @@ const join = (...parts: unknown[]) => parts.filter((p) => p !== undefined && p !
 
 const BUNDLE_TYPES = ["Bundle", "Box", "CBM", "KG"];
 
+
+/* ----------------------------- Delivery assign ---------------------------- */
+
+/** LR numbers as typed: letters, digits, - and / only, upper case, at most 20 (same as the web console). */
+export const sanitizeLrNo = (v: string) =>
+  v
+    .replace(/[^A-Za-z0-9/-]/g, "")
+    .replace(/^[/-]+/, "")
+    .toUpperCase()
+    .slice(0, 20);
+
+/** The web console's LR number rule; null when it's fine. */
+export function lrNoError(v: string): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9/-]*$/.test(v) || !/\d/.test(v))
+    return "LR number can only contain letters, numbers, - and / (no spaces or other symbols), and must include a number.";
+  return v.length >= 3 && v.length <= 20 ? null : "LR number must be 3–20 characters long.";
+}
+
+/** "BK1023 — Sender → Receiver (Muscat, Oman)", as the web console lists a booking going outside the UAE. */
+const outsideBookingLabel = (d: BackendDoc) => {
+  const place = [str(refField(d.receiverDetails, "location")), str(refField(d.receiverCountry, "name"))].filter(Boolean).join(", ");
+  const sender = str(refField(d.senderDetails, "name")) || "—";
+  const receiver = str(refField(d.receiverDetails, "name")) || "—";
+  return `${str(d.bookingId ?? d._id)} — ${sender} → ${receiver}${place ? ` (${place})` : ""}`;
+};
+
+/** Whether a delivery partner's route ends in `country` (a populated country, its id, or its name). */
+function deliversTo(partner: BackendDoc, country: unknown): boolean {
+  const to = partner.toCountry;
+  const toId = refId(to);
+  const wantId = refId(country);
+  if (toId && wantId && toId === wantId) return true;
+  const toName = canonicalPlace(nameOf(to)).toUpperCase();
+  const wantName = canonicalPlace(nameOf(country)).toUpperCase();
+  return Boolean(toName) && toName === wantName;
+}
+
+/** "Name — UAE → Oman": a delivery partner with its route. */
+const partnerLabel = (d: BackendDoc) => {
+  const route = [str(refField(d.from, "name")), str(refField(d.toCountry, "name"))].filter(Boolean).join(" → ");
+  return [str(d.name), route].filter(Boolean).join(" — ");
+};
+
 export const MASTERS: Record<MasterKey, MasterDef> = {
   team: {
     key: "team",
@@ -207,19 +289,29 @@ export const MASTERS: Record<MasterKey, MasterDef> = {
     hasStatus: true,
     dependsOn: ["countries"],
     primary: name,
-    secondary: (d) => join(d.customerType, d.location, d.country, d.whatsapp),
-    secondarySegs: (d) => joinSegs(str(d.customerType), { location: str(d.location) }, { country: str(d.country) }, str(d.whatsapp)),
+    secondary: (d) => join(d.customerType, d.location, nameOf(d.country), d.whatsapp),
+    secondarySegs: (d) => joinSegs(str(d.customerType), { location: str(d.location) }, { country: nameOf(d.country) }, str(d.whatsapp)),
     badge: (d) => (d.customerType ? { label: str(d.customerType), tone: d.customerType === "Sender" ? "info" : "purple" } : null),
     fields: [
       { key: "customerType", label: "Type", type: "select", options: ["Sender", "Receiver"], required: true },
       { key: "name", label: "Name", type: "text", required: true },
       { key: "whatsapp", label: "WhatsApp", type: "phone", required: true },
-      { key: "location", label: "Location", type: "text", required: true },
+      // Senders are always in India.
+      { key: "location", label: "Location", type: "text", fixedValue: "India", visibleWhen: (v) => v.customerType !== "Receiver" },
+      // Receivers: Country first (saved by its id), then one of that country's locations.
       {
         key: "country",
         label: "Country",
+        type: "ref",
+        ref: { master: "countries", labelKey: "name" },
+        visibleWhen: (v) => v.customerType === "Receiver",
+        required: true,
+      },
+      {
+        key: "location",
+        label: "Location",
         type: "select",
-        choicesFrom: { master: "countries", labelKey: "name" },
+        optionsFrom: { parent: "country", master: "countries", listKey: "location", emptyText: "This country has no locations yet — add them to the country on the web console." },
         visibleWhen: (v) => v.customerType === "Receiver",
         required: true,
       },
@@ -489,6 +581,92 @@ export const MASTERS: Record<MasterKey, MasterDef> = {
         : null,
     canDelete: (d) => d.preBookingStatus !== "Collected" && d.preBookingStatus !== "Canceled",
   },
+  // Web console: Operations → Delivery assign. A delivery partner for a stuffed booking going outside the UAE.
+  deliveryAssigns: {
+    key: "deliveryAssigns",
+    title: "Delivery assign",
+    singular: "delivery assign",
+    endpoint: API_ENDPOINTS.DELIVERY_ASSIGNS.BASE,
+    listKey: "deliveryAssigns",
+    itemKey: "deliveryAssign",
+    icon: PackageCheck,
+    tone: "success",
+    hasStatus: true,
+    dependsOn: ["deliveryPartners", "outsideUaeBookings"],
+    // Bookings join that list once stuffed, so it's read again each time the form opens.
+    refreshOnOpen: ["outsideUaeBookings"],
+    primary: (d) => join(str(refField(d.booking, "bookingId")) || "Booking", str(refField(d.deliveryPartner, "name"))),
+    secondary: (d) =>
+      join(
+        d.lrNumber ? `LR ${str(d.lrNumber)}` : "",
+        d.expectedDeliveryDate ? `Delivery ${shortDate(str(d.expectedDeliveryDate))}` : "",
+        money(Number(d.amount ?? 0))
+      ),
+    fields: [
+      {
+        key: "booking",
+        label: "Booking",
+        type: "ref",
+        required: true,
+        ref: {
+          master: "outsideUaeBookings",
+          labelKey: "bookingId",
+          label: outsideBookingLabel,
+          // One delivery assign per booking: bookings already assigned are left out (except this one's own).
+          filter: (d, ctx) => d._id === ctx.initial.booking || !(ctx.records ?? []).some((a) => refId(a.booking) === d._id && a._id !== ctx.doc?._id),
+          emptyText: "No stuffed bookings going outside the UAE are waiting for a delivery partner.",
+        },
+      },
+      {
+        key: "deliveryPartner",
+        label: "Delivery partner",
+        type: "ref",
+        required: true,
+        // A dropdown shown once a booking is chosen: only partners for its country, the first one pre-selected.
+        visibleWhen: (v) => Boolean(v.booking),
+        ref: {
+          autoPick: true,
+          master: "deliveryPartners",
+          labelKey: "name",
+          label: partnerLabel,
+          // Only partners whose route ends in the chosen booking's receiver country.
+          after: "booking",
+          filter: (partner, _ctx, { values, lookup }) => {
+            const booking = lookup("outsideUaeBookings", values.booking);
+            return booking ? deliversTo(partner, booking.receiverCountry) : false;
+          },
+          emptyText: "No delivery partner delivers to this booking's country — add one under More → Delivery.",
+        },
+      },
+      { key: "lrNumber", label: "LR number", type: "text", required: true, placeholder: "e.g. LR-2026/0012", sanitize: sanitizeLrNo },
+      { key: "expectedDeliveryDate", label: "Expected delivery date", type: "date", required: true },
+      { key: "amount", label: "Amount", type: "number", required: true },
+    ],
+    validate: (values, ctx) => {
+      const lr = values.lrNumber?.trim() ?? "";
+      const lrProblem = lrNoError(lr);
+      if (lrProblem) return lrProblem;
+      const taken = (ctx.records ?? []).some((a) => a._id !== ctx.doc?._id && str(a.lrNumber).trim().toUpperCase() === lr.toUpperCase());
+      if (taken) return `LR number ${lr} is already used by another delivery assign.`;
+      if (!/^\d+(\.\d{1,2})?$/.test(values.amount?.trim() ?? "")) return "Enter a valid amount — numbers only, up to 2 decimal places.";
+      return null;
+    },
+  },
+  // Read-only list behind Delivery assign's Booking picker; never shown as a module.
+  outsideUaeBookings: {
+    key: "outsideUaeBookings",
+    title: "Bookings going outside the UAE",
+    singular: "booking",
+    endpoint: API_ENDPOINTS.BOOKINGS.OUTSIDE_UAE,
+    listKey: "data",
+    itemKey: "data",
+    icon: Package,
+    tone: "info",
+    hasStatus: false,
+    fields: [],
+    primary: (d) => str(d.bookingId),
+    secondary: () => "",
+  },
 };
 
 export const MASTER_GRID: MasterKey[] = [
@@ -509,7 +687,8 @@ export function docToFormValues(def: MasterDef, doc: BackendDoc | undefined): Re
   const values: Record<string, string> = {};
   for (const field of def.fields) {
     const raw = doc?.[field.key];
-    if (!doc && field.defaultValue !== undefined) values[field.key] = field.defaultValue;
+    if (field.fixedValue !== undefined) values[field.key] = field.fixedValue;
+    else if (!doc && field.defaultValue !== undefined) values[field.key] = field.defaultValue;
     else if (field.blankWhenZero && Number(raw) === 0) values[field.key] = "";
     else if (field.type === "password") values[field.key] = "";
     else if (field.type === "ref") values[field.key] = raw && typeof raw === "object" ? str((raw as { _id?: unknown })._id) : str(raw);
@@ -526,6 +705,10 @@ export function formValuesToPayload(def: MasterDef, values: Record<string, strin
   const payload: Record<string, unknown> = {};
   for (const field of def.fields) {
     if (field.visibleWhen && !field.visibleWhen(values)) continue;
+    if (field.fixedValue !== undefined) {
+      payload[field.key] = field.fixedValue;
+      continue;
+    }
     // Locked fields keep whatever the record already has.
     if (field.readOnly?.(ctx)) continue;
     const value = values[field.key]?.trim() ?? "";
@@ -541,7 +724,7 @@ export function validateForm(def: MasterDef, values: Record<string, string>, ctx
   const isEdit = ctx.isEdit;
   for (const field of def.fields) {
     if (field.visibleWhen && !field.visibleWhen(values)) continue;
-    if (field.hidden?.(ctx) || field.readOnly?.(ctx)) continue;
+    if (field.hidden?.(ctx) || field.readOnly?.(ctx) || field.fixedValue !== undefined) continue;
     const value = values[field.key]?.trim() ?? "";
     if (field.required && !value && !(isEdit && field.optionalOnEdit)) return `${field.label} is required.`;
     if (value && field.type === "number" && !Number.isFinite(Number(value))) return `${field.label} must be a number.`;

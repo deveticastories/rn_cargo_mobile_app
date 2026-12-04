@@ -2,21 +2,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChartColumn, ChevronLeft, FileText, Plus, Receipt, Wallet, X } from "lucide-react-native";
+import { ChartColumn, ChevronLeft, FileText, Receipt, Wallet, X } from "lucide-react-native";
 import { Button } from "@/components/Button";
 import { TextField } from "@/components/TextField";
 import { Badge, Card, IconButton, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
 import { EmptyView, Notice, Screen } from "@/components/Screen";
 import { Segmented } from "@/components/Segmented";
+import { SelectField } from "@/components/SelectSheet";
 import { Txt } from "@/components/Txt";
 import { useRefresh } from "@/hooks/useBootstrapData";
 import type { MoreScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { INVOICE_TONE, invoiceStatus, selectPettyCash, selectReceivedByInvoice } from "@/store/selectors";
 import { fetchBookings } from "@/store/slices/bookingsSlice";
-import { addFund, fetchFinance } from "@/store/slices/financeSlice";
+import { addFund, deleteFund, fetchFinance } from "@/store/slices/financeSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import { isSameMonth, money, shortDate } from "@/utils/format";
+import { showAlert } from "@/components/AppAlert";
+import { FUND_ASSIGNEES, type CreditNoteEntry, type FundAssignee } from "@/types";
 
 type Tab = "invoices" | "receipts" | "funds";
 const TABS = ["funds", "invoices", "receipts"] as const;
@@ -38,7 +41,8 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
     if (route.params?.tab) setTab(route.params.tab);
   }, [route.params?.tab]);
   const [showAll, setShowAll] = useState(false);
-  const [fundOpen, setFundOpen] = useState(false);
+  // The fund sheet: closed, adding a new fund, or editing this entry.
+  const [fundOpen, setFundOpen] = useState<false | "new" | CreditNoteEntry>(false);
 
   const load = useCallback(() => Promise.all([dispatch(fetchFinance()), dispatch(fetchBookings())]), [dispatch]);
   const { refreshing, onRefresh } = useRefresh(load);
@@ -179,7 +183,7 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
         </Card>
 
         {tab === "funds" ? (
-          <SectionTitle title="Funds" action="+ Add fund" onAction={() => setFundOpen(true)} />
+          <SectionTitle title="Funds" action="+ Add fund" onAction={() => setFundOpen("new")} />
         ) : (
           <SectionTitle
             title={TAB_LABELS[tab]}
@@ -219,15 +223,17 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
 
           {tab === "funds" &&
             fundRows.slice(0, limit).map((n, i, arr) => (
-              <FinanceRow
-                key={n.id}
-                last={i === arr.length - 1}
-                icon={<IconTile icon={Wallet} tone="success" size={40} />}
-                title={n.description || "Fund added"}
-                subtitle={`${shortDate(n.date)} · ${n.code}`}
-                amount={money(n.amount)}
-                badge={null}
-              />
+              // Tap an entry to edit or delete it, like the web console's Fund entries.
+              <Pressable key={n.id} onPress={() => setFundOpen(n)} accessibilityRole="button" accessibilityHint="Edit or delete this fund entry">
+                <FinanceRow
+                  last={i === arr.length - 1}
+                  icon={<IconTile icon={Wallet} tone="success" size={40} />}
+                  title={n.description || "Fund added"}
+                  subtitle={`${shortDate(n.date)} · ${n.assigned}`}
+                  amount={money(n.amount)}
+                  badge={null}
+                />
+              </Pressable>
             ))}
         </Card>
         {tab === "funds" && fundRows.length > PAGE && (
@@ -239,32 +245,56 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
         )}
       </ScrollView>
 
-      <AddFundSheet visible={fundOpen} onClose={() => setFundOpen(false)} />
+      <AddFundSheet visible={fundOpen !== false} entry={typeof fundOpen === "object" ? fundOpen : null} onClose={() => setFundOpen(false)} />
     </Screen>
   );
 }
 
-/** "Add fund": puts money into petty cash (the web console's Credit note). */
-function AddFundSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+/** "Add fund" / "Edit fund": money put into petty cash (the web console's Credit note). */
+function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: CreditNoteEntry | null; onClose: () => void }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const [amount, setAmount] = useState("");
+  const [assigned, setAssigned] = useState<FundAssignee | "">("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Opening the sheet starts from the entry being edited, or blank for a new fund.
+  useEffect(() => {
+    if (!visible) return;
+    setAmount(entry ? String(entry.amount) : "");
+    setAssigned(entry ? entry.assigned : "");
+    setDescription(entry?.description ?? "");
+    setErr(null);
+  }, [visible, entry]);
 
   const save = async () => {
     if (!(Number(amount) > 0)) return setErr("Enter an amount above zero.");
+    if (!assigned) return setErr("Choose who the fund is assigned to.");
     setSaving(true);
-    const res = await dispatch(addFund({ amount: Number(amount), description: description.trim() || undefined }));
+    const res = await dispatch(addFund({ id: entry?.id, amount: Number(amount), assigned, description: description.trim() || undefined }));
     setSaving(false);
-    if (addFund.fulfilled.match(res)) {
-      setAmount("");
-      setDescription("");
-      setErr(null);
-      onClose();
-    } else setErr(res.payload ?? "Couldn't add the fund.");
+    if (addFund.fulfilled.match(res)) onClose();
+    else setErr(res.payload ?? (entry ? "Couldn't save the fund entry." : "Couldn't add the fund."));
+  };
+
+  const remove = () => {
+    if (!entry) return;
+    showAlert("Delete fund entry?", `Delete the ${money(entry.amount)} fund entry from ${shortDate(entry.date)}?`, {
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+      destructive: true,
+      onConfirm: async () => {
+        setDeleting(true);
+        const res = await dispatch(deleteFund(entry.id));
+        setDeleting(false);
+        if (deleteFund.fulfilled.match(res)) onClose();
+        else setErr(res.payload ?? "Couldn't delete the fund entry.");
+      },
+    });
   };
 
   return (
@@ -274,7 +304,7 @@ function AddFundSheet({ visible, onClose }: { visible: boolean; onClose: () => v
         <View style={[styles.sheet, { backgroundColor: t.bg, paddingBottom: insets.bottom + 16 }]}>
           <View style={[styles.between, { marginBottom: 14, marginTop: 0 }]}>
             <Txt size={18} weight="bold">
-              Add fund
+              {entry ? "Edit fund" : "Add fund"}
             </Txt>
             <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close">
               <X size={20} color={t.textMuted} />
@@ -282,8 +312,22 @@ function AddFundSheet({ visible, onClose }: { visible: boolean; onClose: () => v
           </View>
           {err && <Notice message={err} tone="danger" />}
           <TextField label="Amount" value={amount} onChangeText={setAmount} keyboardType="numeric" placeholder="0" />
-          <TextField label="Description" value={description} onChangeText={setDescription} placeholder="Optional" />
-          <Button title="Add fund" icon={Plus} onPress={save} loading={saving} />
+          <SelectField
+            label="Assigned to"
+            placeholder="Choose who it's assigned to"
+            value={assigned}
+            options={FUND_ASSIGNEES.map((o) => ({ value: o, label: o }))}
+            onChange={(v) => setAssigned(v as FundAssignee)}
+          />
+          <TextField label="Description" value={description} onChangeText={setDescription} placeholder="Optional" multiline />
+          <Button title={entry ? "Save" : "Add fund"} onPress={save} loading={saving} disabled={deleting} />
+          {entry && (
+            <Pressable onPress={remove} disabled={saving || deleting} hitSlop={8} style={{ alignSelf: "center", marginTop: 14 }} accessibilityRole="button">
+              <Txt size={13.5} weight="semibold" color={t.tones.danger.fg}>
+                {deleting ? "Deleting…" : "Delete fund entry"}
+              </Txt>
+            </Pressable>
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>

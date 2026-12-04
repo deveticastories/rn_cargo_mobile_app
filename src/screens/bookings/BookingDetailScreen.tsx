@@ -15,7 +15,7 @@ import { useRefresh } from "@/hooks/useBootstrapData";
 import { useCustomerLookup } from "@/hooks/useCustomerLookup";
 import type { RootScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { bookingStage, selectPackingByBooking, STAGE_META } from "@/store/selectors";
+import { bookingStage, packedProgress, selectPackingByBooking, STAGE_META } from "@/store/selectors";
 import { ensureMaster } from "@/store/ensure";
 import { deleteBooking, fetchBookings } from "@/store/slices/bookingsSlice";
 import { fetchContainers } from "@/store/slices/containersSlice";
@@ -32,13 +32,13 @@ import { downloadInvoicePdf } from "@/utils/invoicePdf";
  * Ready to ship → Stuffed). "Repacked" only appears for bookings that needed
  * repacking. Each step is done or not; the first one not done is current.
  */
-function progressSteps(b: Booking): { key: string; label: string; done: boolean }[] {
+function progressSteps(b: Booking, allBundlesPacked: boolean): { key: string; label: string; done: boolean }[] {
   const packed = b.repackingStatus === "Ready to Ship";
   const needsRepack = b.repackingStatus === "Repacking Required" || b.actualBundle > 0;
   return [
     { key: "booked", label: "Booked", done: true },
     ...(needsRepack ? [{ key: "repacked", label: "Repacked", done: packed }] : []),
-    { key: "packageReady", label: "Package ready", done: packed && (b.packageListStatus === "Added" || b.stuffStatus === "Stuffed") },
+    { key: "packageReady", label: "Package ready", done: packed && ((allBundlesPacked && b.packageListStatus === "Added") || b.stuffStatus === "Stuffed") },
     { key: "stuffed", label: "Stuffed", done: b.stuffStatus === "Stuffed" },
   ];
 }
@@ -91,9 +91,9 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
     [dispatch]
   );
   const { refreshing, onRefresh } = useRefresh(load);
-  // Bundle marks and product names for the invoice form PDF.
+  // Bundle barcode IDs and product names for the invoice form PDF.
   const invoiceExtras = {
-    marks: (packing.get(route.params.id)?.marks ?? []).join(", "),
+    marks: markList(packing.get(route.params.id)?.barcodes ?? []),
     productName: (id: string) => String(products.find((p) => p._id === id)?.name ?? ""),
   };
   const [downloading, setDownloading] = useState(false);
@@ -112,9 +112,14 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
   }
 
   const stage = bookingStage(booking);
-  const steps = progressSteps(booking);
-  // Package list status not "Added" yet → finish the packing list on Ready to ship first.
-  const needsPackingList = booking.repackingStatus === "Ready to Ship" && booking.packageListStatus !== "Added";
+  // Bundles with a saved packing list vs the bundles the booking has (as on the Bookings list).
+  const { packed: packedBundles, total: totalBundles } = packedProgress(booking, packing);
+  const allBundlesPacked = packedBundles >= totalBundles;
+  const steps = progressSteps(booking, allBundlesPacked);
+  // A bundle still without its packing list (or the status not "Added" yet) → finish it on Package ready first.
+  // Goes by the bundles themselves too: the status can say "Added" while a bundle is still missing.
+  const needsPackingList =
+    booking.repackingStatus === "Ready to Ship" && booking.stuffStatus !== "Stuffed" && (!allBundlesPacked || booking.packageListStatus !== "Added");
   const toPackageReady = { title: "Package ready", onPress: () => navigation.navigate("ReadyToShip", { bookingId: booking.id }) };
   const currentIndex = steps.findIndex((s) => !s.done);
   const senderInfo = lookup.map.get(booking.sender.id);
@@ -167,8 +172,8 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
         bundles: `${bundles}${booking.bundleType ? ` ${booking.bundleType}` : ""}${
           booking.repackingStatus === "Repacking Required" ? " (Small)" : booking.repackingStatus === "Ready to Ship" ? " (Standard)" : ""
         }`,
-        // The packing list's bundle marks ("13, 14, 15"); "-" until the booking has some.
-        bundleMark: markList(packing.get(booking.id)?.marks ?? []) || "-",
+        // The packing list's bundle barcode IDs ("BK1023_01, BK1023_02"); "-" until the booking has some.
+        bundleMark: markList(packing.get(booking.id)?.barcodes ?? []) || "-",
       });
     } catch (e) {
       showError("Couldn't create the PDF", e instanceof Error ? e.message : "Please try again.");
@@ -372,7 +377,7 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
       />
 
       <BottomSheet visible={shareOpen} title="Share summary" subtitle={`Booking ${booking.code}`} onClose={() => setShareOpen(false)}>
-        <ScrollView style={[styles.summary, { backgroundColor: t.surfaceAlt, borderColor: t.border }]} contentContainerStyle={{ padding: 14 }}>
+        <ScrollView showsVerticalScrollIndicator={false} style={[styles.summary, { backgroundColor: t.surfaceAlt, borderColor: t.border }]} contentContainerStyle={{ padding: 14 }}>
           <Txt size={13.5} style={{ lineHeight: 21 }} selectable>
             {summary}
           </Txt>

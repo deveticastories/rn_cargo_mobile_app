@@ -1,6 +1,6 @@
 /**
  * One stuffed container — the web console's expanded "Stuffed list" row: its
- * bookings with sender / receiver, bundles, bundle marks, receivable, delivery
+ * bookings with sender / receiver, bundles, bundle barcodes, receivable, delivery
  * partner amount and payment status ("CONTAINER BOOKING LIST" PDF). Tap a
  * booking for its charges ("BOOKING CHARGES" PDF) and bundles ("BUNDLE DETAILS" PDF).
  */
@@ -23,6 +23,7 @@ import { fetchContainers } from "@/store/slices/containersSlice";
 import { fetchFinance } from "@/store/slices/financeSlice";
 import { fetchMaster } from "@/store/slices/mastersSlice";
 import { useTheme } from "@/theme/ThemeProvider";
+import { bundleBarcodeId } from "@/utils/barcode";
 import { fullDate, money } from "@/utils/format";
 import { downloadTablePdf } from "@/utils/tablePdf";
 import { downloadContainerBookingList, PAYMENT_TONE, pdfMoney, useStuffedData, type StuffedBooking, type StuffedRow } from "./useStuffedData";
@@ -107,7 +108,7 @@ export function StuffedContainerScreen({ navigation, route }: MoreScreenProps<"S
           )
         }
       />
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
       >
@@ -179,17 +180,11 @@ export function StuffedBookingCard({
       .catch(() => setList(null));
   }, [open, list, item.id]);
 
-  const packages = useAppSelector((s) => s.containers.packages);
-  const markOf = useMemo(() => {
-    // Bundle mark IDs number every saved bundle across all packing lists in id order, like the web.
-    const ids = packages.flatMap((p) => p.bundles.map((x) => x.id)).filter(Boolean).sort();
-    return new Map(ids.map((id, i) => [id, i + 1]));
-  }, [packages]);
 
   const nameOf = (items: { _id: string; name?: unknown }[], id?: string) => (id ? str(items.find((x) => x._id === id)?.name) : "");
   const lines: BundleLine[] = (list?.bundles ?? []).flatMap((bundle) =>
     bundle.lines.map((l) => ({
-      bundle: `Bundle ${bundle.bundleNo}${markOf.get(bundle.id) ? ` (mark ${markOf.get(bundle.id)})` : ""}`,
+      bundle: `Bundle ${bundle.bundleNo}${b ? ` (${bundleBarcodeId(b.code, bundle.bundleNo)})` : ""}`,
       product: nameOf(products, l.productId) || "—",
       qty: String(l.quantity || "—"),
       fabric: nameOf(fabrics, l.fabricId) || "—",
@@ -215,7 +210,7 @@ export function StuffedBookingCard({
         title: "BOOKING CHARGES",
         landscape: true,
         info,
-        head: ["Sl No", "Booking ID", "Sender Name", "Sender Contact", "Receiver Name", "Receiver Contact", "No. of Bundles", "Bundle Mark", "Pickup Charge", "Brand Handling", "Bundle Handling", "Delivery Partner", "Per Bundle", "Total Receivable", "After Delivery"],
+        head: ["Sl No", "Booking ID", "Sender Name", "Sender Contact", "Receiver Name", "Receiver Contact", "No. of Bundles", "Barcodes", "Pickup Charge", "Brand Handling", "Bundle Handling", "Delivery Partner", "Per Bundle", "Total Receivable", "After Delivery"],
         body: [
           [
             "1",
@@ -282,7 +277,7 @@ export function StuffedBookingCard({
           </View>
           {item.bundleMarks ? (
             <Txt size={12} muted style={{ marginTop: 8 }} numberOfLines={2}>
-              Bundle marks: {item.bundleMarks}
+              Barcodes: {item.bundleMarks}
             </Txt>
           ) : null}
         </View>

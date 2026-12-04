@@ -131,7 +131,7 @@ function MasterListView({ masterKey, onBack, noAdd }: { masterKey: MasterKey; on
       {entry.status === "loading" && entry.items.length === 0 ? (
         <LoadingView />
       ) : (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           data={items}
           keyExtractor={(d) => d._id}
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, flexGrow: 1 }}

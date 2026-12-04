@@ -8,11 +8,26 @@ import { API_ENDPOINTS } from "@/api/endpoints";
 import type { BackendDoc, BookingPackage, Container, Stuffing } from "@/types";
 import { itemFrom, listFrom, num, refId, str } from "./mappers";
 
+/** The status text the backend sent (`containerStatus`, else a string `status`), lower-cased; "" when none. */
+function rawContainerStatus(doc: BackendDoc): string {
+  const raw = doc.containerStatus ?? (typeof doc.status === "string" ? doc.status : undefined);
+  return str(raw).trim().toLowerCase();
+}
+
+/** Normalises the status ("active", "STUFFED"…); a deactivated record (`status: false`) is always Inactive. */
+function containerStatusOf(doc: BackendDoc): Container["status"] {
+  if (doc.status === false) return "Inactive";
+  const raw = rawContainerStatus(doc);
+  if (raw === "stuffed") return "Stuffed";
+  if (raw === "inactive") return "Inactive";
+  return "Active";
+}
+
 export function toContainer(doc: BackendDoc): Container {
   return {
     id: doc._id,
     code: str(doc.containerCode ?? doc._id),
-    status: (doc.containerStatus as Container["status"]) ?? "Active",
+    status: containerStatusOf(doc),
     company: str(doc.company),
     stuffingCode: doc.stuffingCode ? str(doc.stuffingCode) : undefined,
     stuffingDate: str(doc.stuffingDate),

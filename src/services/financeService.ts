@@ -1,7 +1,7 @@
 /** Invoices, receipt entries, daily expenses and petty-cash credit notes. */
 import { api } from "@/api/client";
 import { API_ENDPOINTS } from "@/api/endpoints";
-import type { BackendDoc, CreditNoteEntry, DailyExpense, Invoice, ReceiptEntry } from "@/types";
+import type { BackendDoc, CreditNoteEntry, DailyExpense, FundAssignee, Invoice, ReceiptEntry } from "@/types";
 import { fallbackCode, itemFrom, listFrom, num, refField, refId, str } from "./mappers";
 
 function toInvoice(doc: BackendDoc): Invoice {
@@ -58,7 +58,16 @@ function toCreditNote(doc: BackendDoc): CreditNoteEntry {
     date: str(doc.createdAt),
     amount: num(doc.amount),
     description: doc.description ? str(doc.description) : "",
+    // Same reading as the web console: anything but "Our Pickup Boy" is "Other".
+    assigned: doc.assigned === "Our Pickup Boy" ? "Our Pickup Boy" : "Other",
   };
+}
+
+/** A fund entry as the Add / Edit fund form sends it. */
+export interface FundInput {
+  amount: number;
+  assigned: FundAssignee;
+  description?: string;
 }
 
 export const financeService = {
@@ -105,8 +114,14 @@ export const financeService = {
     });
   },
   /** "Add fund" (web console's Credit note): money put into petty cash. */
-  async createCreditNote(body: { amount: number; description?: string }) {
-    await api.post(API_ENDPOINTS.CREDIT_NOTES.BASE, { amount: body.amount, description: body.description });
+  async createCreditNote(body: FundInput) {
+    await api.post(API_ENDPOINTS.CREDIT_NOTES.BASE, { amount: body.amount, description: body.description ?? "", assigned: body.assigned });
+  },
+  async updateCreditNote(id: string, body: FundInput) {
+    await api.put(API_ENDPOINTS.CREDIT_NOTES.BY_ID(id), { amount: body.amount, description: body.description ?? "", assigned: body.assigned });
+  },
+  async deleteCreditNote(id: string) {
+    await api.delete(API_ENDPOINTS.CREDIT_NOTES.BY_ID(id));
   },
   async createExpense(body: { date: string; type: string; paymentType: string; amount: number; description?: string }) {
     await api.post(API_ENDPOINTS.DAILY_EXPENSES.BASE, {

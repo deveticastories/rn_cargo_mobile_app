@@ -14,6 +14,11 @@ export function str(value: unknown): string {
   return value == null ? "" : String(value);
 }
 
+/** A reference's name whether the API sent it populated ({ _id, name }) or as plain text (e.g. a customer's country). */
+export function nameOf(value: unknown): string {
+  return value && typeof value === "object" ? str(refField(value, "name")) : str(value);
+}
+
 export function num(value: unknown): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
@@ -36,7 +41,7 @@ export function partyFromRef(ref: unknown): PartyRef {
     name: str(refField(ref, "name")),
     whatsapp: refField(ref, "whatsapp") ? str(refField(ref, "whatsapp")) : undefined,
     location: refField(ref, "location") ? str(refField(ref, "location")) : undefined,
-    country: refField(ref, "country") ? str(refField(ref, "country")) : undefined,
+    country: refField(ref, "country") ? nameOf(refField(ref, "country")) : undefined,
   };
 }
 

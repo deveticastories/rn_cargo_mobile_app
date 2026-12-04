@@ -28,10 +28,13 @@ export const API_ENDPOINTS = {
     COLLECTED: (id: string) => `/pickup-assigns/${id}/collected`,
   },
   PRE_BOOKINGS: crud("/pre-bookings"),
+  DELIVERY_ASSIGNS: crud("/delivery-assigns"),
   BOOKINGS: {
     ...crud("/bookings"),
     PACKAGE_LIST_STATUS: (id: string) => `/bookings/${id}/package-list-status`,
     STUFF_STATUS: (id: string) => `/bookings/${id}/stuff-status`,
+    /** Stuffed bookings whose receiver is outside the UAE — the ones a delivery partner is assigned to. */
+    OUTSIDE_UAE: "/bookings/outside-uae",
   },
   CONTAINERS: crud("/containers"),
   STUFFINGS: { BASE: "/stuffings", BY_ID: (id: string) => `/stuffings/${id}` },

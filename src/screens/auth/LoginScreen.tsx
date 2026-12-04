@@ -87,7 +87,7 @@ export function LoginScreen() {
     <View style={{ flex: 1, backgroundColor: t.loginGradient[1] }}>
       <StatusBar style="light" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" bounces={false}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" bounces={false}>
           <LinearGradient colors={t.loginGradient} style={[styles.hero, { paddingTop: insets.top + 44 }]}>
             <View style={styles.logo}>
               <Ship size={26} color="#FFFFFF" strokeWidth={1.7} />

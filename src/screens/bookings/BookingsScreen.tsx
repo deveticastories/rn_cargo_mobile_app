@@ -110,7 +110,7 @@ export function BookingsScreen({ navigation, route }: TabScreenProps<"Bookings">
       </View>
 
       {view === "pickups" ? (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           data={pickupRows}
           keyExtractor={(r) => r.doc._id}
           contentContainerStyle={styles.pickupList}
@@ -159,7 +159,7 @@ export function BookingsScreen({ navigation, route }: TabScreenProps<"Bookings">
           {status === "loading" && sorted.length === 0 ? (
             <LoadingView label="Loading bookings…" />
           ) : (
-            <FlatList
+            <FlatList showsVerticalScrollIndicator={false}
               ref={listRef}
               data={data}
               keyExtractor={(b) => b.id}

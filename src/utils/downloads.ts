@@ -40,7 +40,7 @@ function prepareNotifications(): Promise<boolean> {
 }
 
 /** "Download complete" notification; tapping it opens the saved file. */
-async function notifyDownloaded(fileName: string, uri: string) {
+async function notifyDownloaded(fileName: string, uri: string, mime = PDF_MIME) {
   // The permission prompt shouldn't hold up the download; without an answer in time, a toast says it's saved.
   const ready = await Promise.race([prepareNotifications(), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
   if (!ready) {
@@ -50,15 +50,15 @@ async function notifyDownloaded(fileName: string, uri: string) {
   await notifee.displayNotification({
     title: "Download complete",
     body: fileName,
-    data: { uri, mime: PDF_MIME },
+    data: { uri, mime },
     android: { channelId: CHANNEL_ID, pressAction: { id: "default", launchActivity: "default" }, autoCancel: true },
   });
 }
 
-/** Opens a saved file in the phone's PDF viewer. */
+/** Opens a saved file in the phone's viewer for its type (PDF viewer, Excel / Sheets…). */
 export function openDownloadedFile(uri: string, mime = PDF_MIME) {
   return ReactNativeBlobUtil.android.actionViewIntent(uri, mime).catch(() => {
-    ToastAndroid.show("No app found to open PDF files.", ToastAndroid.LONG);
+    ToastAndroid.show(mime === PDF_MIME ? "No app found to open PDF files." : "No app found to open this file.", ToastAndroid.LONG);
   });
 }
 
@@ -162,10 +162,10 @@ async function renderPdf(html: string, size?: PdfFile["size"]) {
 }
 
 /** Writes one rendered PDF into Downloads (Android) and returns a URI other apps can open. */
-async function saveToDownloads(localUri: string, fileName: string): Promise<string> {
+async function saveToDownloads(localUri: string, fileName: string, mime = PDF_MIME): Promise<string> {
   const path = localUri.replace(/^file:\/\//, "");
   if (Number(Platform.Version) >= 29) {
-    return ReactNativeBlobUtil.MediaCollection.copyToMediaStore({ name: fileName, parentFolder: "", mimeType: PDF_MIME }, "Download", path);
+    return ReactNativeBlobUtil.MediaCollection.copyToMediaStore({ name: fileName, parentFolder: "", mimeType: mime }, "Download", path);
   }
   const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
   if (granted !== PermissionsAndroid.RESULTS.GRANTED) throw new Error("Storage permission is needed to save to Downloads.");
@@ -173,7 +173,7 @@ async function saveToDownloads(localUri: string, fileName: string): Promise<stri
   if (await ReactNativeBlobUtil.fs.exists(target)) await ReactNativeBlobUtil.fs.unlink(target);
   await ReactNativeBlobUtil.fs.cp(path, target);
   // Lists it in the Downloads app like any other download.
-  await ReactNativeBlobUtil.android.addCompleteDownload({ title: fileName, description: "PDF", mime: PDF_MIME, path: target, showNotification: false });
+  await ReactNativeBlobUtil.android.addCompleteDownload({ title: fileName, description: mime === PDF_MIME ? "PDF" : fileName, mime, path: target, showNotification: false });
   return target;
 }
 
@@ -205,3 +205,25 @@ export async function downloadPdfs(files: PdfFile[]): Promise<number> {
 
 /** Renders one PDF and saves it to Downloads (iOS: share sheet). */
 export const downloadPdf = (file: PdfFile) => downloadPdfs([file]).then(() => undefined);
+
+/**
+ * Saves a ready-made file (e.g. an Excel sheet), given as base64, to Downloads with a
+ * "Download complete" notification (iOS: share sheet).
+ */
+export async function downloadFile({ fileName, base64, mime }: { fileName: string; base64: string; mime: string }): Promise<void> {
+  if (Platform.OS === "android") void prepareNotifications();
+  const name = fileName.replace(/[^\w.-]/g, "_");
+  const local = `${FileSystem.cacheDirectory}${Date.now()}-${name}`;
+  await FileSystem.writeAsStringAsync(local, base64, { encoding: FileSystem.EncodingType.Base64 });
+  try {
+    if (Platform.OS === "android") await notifyDownloaded(name, await saveToDownloads(local, name, mime), mime);
+    else {
+      const target = `${FileSystem.cacheDirectory}${name}`;
+      await FileSystem.deleteAsync(target, { idempotent: true });
+      await FileSystem.copyAsync({ from: local, to: target });
+      await Sharing.shareAsync(target, { mimeType: mime, dialogTitle: name });
+    }
+  } finally {
+    await FileSystem.deleteAsync(local, { idempotent: true }).catch(() => {});
+  }
+}

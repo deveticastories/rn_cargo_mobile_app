@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Check, X } from "lucide-react-native";
+import { X } from "lucide-react-native";
 import { errorMessage } from "@/api/client";
 import { showAlert } from "@/components/AppAlert";
 import { Button } from "@/components/Button";
@@ -102,7 +102,7 @@ export function ReceiptEntryScreen({ navigation }: RootScreenProps<"ReceiptEntry
     <Screen>
       <NavHeader left={<IconButton icon={X} onPress={() => navigation.goBack()} accessibilityLabel="Close" />} title="Add receipt entry" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {error && <Notice message={error} tone="danger" />}
           <DatePickerField label="Received date" value={receivedDate} onChange={setReceivedDate} />
           <SelectField
@@ -134,7 +134,7 @@ export function ReceiptEntryScreen({ navigation }: RootScreenProps<"ReceiptEntry
           )}
         </ScrollView>
         <View style={[styles.footer, { backgroundColor: t.bg, paddingBottom: insets.bottom + 12 }]}>
-          <Button title="Save receipt" icon={Check} onPress={save} loading={saving} />
+          <Button title="Save receipt" onPress={save} loading={saving} />
         </View>
       </KeyboardAvoidingView>
     </Screen>

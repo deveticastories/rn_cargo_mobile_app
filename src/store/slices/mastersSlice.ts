@@ -28,9 +28,46 @@ const initialState: MastersState = {
   mutatingId: null,
 };
 
+/** Dev only: the pickup assign list as loaded, one summary line per pickup plus the totals. */
+function logPickupAssigns(items: BackendDoc[]) {
+  const name = (v: unknown) => (v && typeof v === "object" ? String((v as { name?: unknown }).name ?? "") : String(v ?? ""));
+  const rows = items.map((p) => ({
+    id: p._id,
+    lrNo: p.lrNo,
+    transport: name(p.transport),
+    sender: name(p.sender),
+    receiver: name(p.receiver),
+    bundles: p.bundleCount,
+    collected: p.collectedBundle,
+    amount: p.amount,
+    payment: p.paymentStatus,
+    pickup: p.pickupStatus,
+    active: p.status,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  }));
+  const paid = items.filter((p) => p.paymentStatus === "Paid");
+  console.log(
+    "[Pickup assigns]",
+    JSON.stringify(
+      {
+        total: items.length,
+        paid: paid.length,
+        paidAmount: paid.reduce((sum, p) => sum + Number(p.amount ?? 0), 0),
+        unpaid: items.length - paid.length,
+        rows,
+      },
+      null,
+      2
+    )
+  );
+}
+
 export const fetchMaster = createAppAsyncThunk("masters/fetch", async (key: MasterKey, { rejectWithValue }) => {
   try {
-    return { key, items: await masterService.list(MASTERS[key]) };
+    const items = await masterService.list(MASTERS[key]);
+    if (__DEV__ && key === "pickupAssigns") logPickupAssigns(items);
+    return { key, items };
   } catch (err) {
     return rejectWithValue(errorMessage(err, `Couldn't load ${MASTERS[key].title.toLowerCase()}.`));
   }

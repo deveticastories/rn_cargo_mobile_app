@@ -43,7 +43,7 @@ const localDay = (value?: string) => {
 
 interface ReportRow {
   booking: Booking;
-  /** Receiver details, bundle marks and invoice figures, as the Stuffed list shows them. */
+  /** Receiver details, bundle barcodes and invoice figures, as the Stuffed list shows them. */
   item: StuffedBooking;
   day: string;
   bundles: number;
@@ -188,7 +188,7 @@ export function BookingReportsScreen({ navigation }: MoreScreenProps<"BookingRep
           ["No. of Bundles", String(g.bundles)],
           ["Generated On", fullDate(new Date().toISOString())],
         ],
-        head: ["Sl No", "Booking ID", "Receiver Details", "Bundle Mark", "Bundle Count", "Delivery Partner", "Delivery Partner Payable Amount", "Total Receivable Amount"],
+        head: ["Sl No", "Booking ID", "Receiver Details", "Barcodes", "Bundle Count", "Delivery Partner", "Delivery Partner Payable Amount", "Total Receivable Amount"],
         body: g.rows.map((r, i) => {
           const rc = receiverOf(r);
           // The receiver's full details (name, place, number) print in their country's colour.
@@ -377,7 +377,7 @@ function BookingCard({ row: r }: { row: ReportRow }) {
       </View>
 
       <View style={[styles.facts, { borderColor: t.border }]}>
-        <Fact icon={Tag} label="Bundle mark" value={r.item.bundleMarks || "—"} />
+        <Fact icon={Tag} label="Barcodes" value={r.item.bundleMarks || "—"} />
         <Fact icon={Truck} label="Delivery partner" value={r.partner || "—"} />
       </View>
 

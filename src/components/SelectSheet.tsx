@@ -148,7 +148,7 @@ export function SelectSheet({
               />
             </View>
           )}
-          <FlatList
+          <FlatList showsVerticalScrollIndicator={false}
             data={filtered}
             keyExtractor={(o) => o.value}
             keyboardShouldPersistTaps="handled"

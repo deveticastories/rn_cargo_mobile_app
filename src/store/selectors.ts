@@ -2,6 +2,7 @@
 import { createSelector } from "@reduxjs/toolkit";
 import type { Booking, Container, Invoice, ReceiptEntry } from "@/types";
 import type { Tone } from "@/theme/palette";
+import { bundleBarcodeId } from "@/utils/barcode";
 import { daysFromToday, isSameMonth, parseDate } from "@/utils/format";
 import type { RootState } from "./index";
 
@@ -91,30 +92,26 @@ export const selectBookingsPerContainer = createSelector([(s: RootState) => s.co
 /* -------------------------------- Stuffing ------------------------------- */
 
 /**
- * Per booking: the bundle numbers on its packing list, and its bundle mark
- * IDs. Mark IDs number every saved bundle across all packing lists in id
- * order, matching the web console.
+ * Per booking: the bundle numbers on its packing list, and its bundles'
+ * barcode IDs (booking ID + "_" + 2-digit bundle no, e.g. "BK1023_01").
  */
-export const selectPackingByBooking = createSelector([(s: RootState) => s.containers.packages], (packages) => {
-  const markOf = new Map(
-    packages
-      .flatMap((p) => p.bundles.map((b) => b.id))
-      .filter(Boolean)
-      .sort()
-      .map((id, i) => [id, i + 1] as const)
-  );
-  const map = new Map<string, { bundleNos: Set<number>; marks: number[] }>();
-  for (const p of packages) {
-    const entry = map.get(p.booking) ?? { bundleNos: new Set<number>(), marks: [] };
-    for (const b of [...p.bundles].sort((x, y) => x.bundleNo - y.bundleNo)) {
-      entry.bundleNos.add(b.bundleNo);
-      const mark = markOf.get(b.id);
-      if (mark) entry.marks.push(mark);
+export const selectPackingByBooking = createSelector(
+  [(s: RootState) => s.containers.packages, (s: RootState) => s.bookings.items],
+  (packages, bookings) => {
+    const codeOf = new Map(bookings.map((b) => [b.id, b.code]));
+    const map = new Map<string, { bundleNos: Set<number>; barcodes: string[] }>();
+    for (const p of packages) {
+      const entry = map.get(p.booking) ?? { bundleNos: new Set<number>(), barcodes: [] };
+      const code = codeOf.get(p.booking);
+      for (const b of [...p.bundles].sort((x, y) => x.bundleNo - y.bundleNo)) {
+        entry.bundleNos.add(b.bundleNo);
+        if (code) entry.barcodes.push(bundleBarcodeId(code, b.bundleNo));
+      }
+      map.set(p.booking, entry);
     }
-    map.set(p.booking, entry);
+    return map;
   }
-  return map;
-});
+);
 
 /** Ready to stuff: not yet sent to stuffing, and every bundle is on the packing list. */
 export const selectReadyToStuff = createSelector([selectBookingsSorted, selectPackingByBooking], (bookings, packing) =>
@@ -208,6 +205,21 @@ export function invoiceStatus(inv: Invoice, received: number): InvoiceStatus {
   if (received > 0) return "Partial";
   return "Unpaid";
 }
+
+/* ----------------------------- Transit view ----------------------------- */
+
+/**
+ * Active containers nothing has been stuffed into yet. cargo-backend can leave a container "Active"
+ * after bookings are stuffed into it, so a container with any stuffing record counts as stuffed.
+ * Soonest cut-off first.
+ */
+export const selectUnstuffedContainers = createSelector(
+  [(s: RootState) => s.containers.items, selectBookingsPerContainer],
+  (items, perContainer) =>
+    items
+      .filter((c) => c.status === "Active" && !(perContainer.get(c.id)?.size ?? 0))
+      .sort((a, b) => (a.cutOffDate ?? "9999").localeCompare(b.cutOffDate ?? "9999"))
+);
 
 export const selectPettyCash = createSelector(
   [(s: RootState) => s.finance.creditNotes, (s: RootState) => s.finance.expenses],

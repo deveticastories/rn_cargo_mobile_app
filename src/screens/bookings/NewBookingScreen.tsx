@@ -14,7 +14,7 @@ import { TextField } from "@/components/TextField";
 import { Place } from "@/components/Place";
 import { Txt } from "@/components/Txt";
 import type { RootScreenProps } from "@/navigation/types";
-import { refField, str } from "@/services/mappers";
+import { nameOf, refField, str } from "@/services/mappers";
 import type { BookingInput } from "@/services/bookingService";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { createBooking } from "@/store/slices/bookingsSlice";
@@ -76,8 +76,8 @@ export function NewBookingScreen({ navigation, route }: RootScreenProps<"NewBook
   const toOption = (c: BackendDoc): SelectOption => ({
     value: c._id,
     label: str(c.name),
-    sublabel: [c.location, c.country].filter(Boolean).map(String).join(", "),
-    sublabelNode: <Place location={str(c.location)} country={str(c.country)} />,
+    sublabel: [str(c.location), nameOf(c.country)].filter(Boolean).join(", "),
+    sublabelNode: <Place location={str(c.location)} country={nameOf(c.country)} />,
   });
   const senders = useMemo(() => customers.filter((c) => c.customerType === "Sender" && c.status !== false).map(toOption), [customers]);
   const receivers = useMemo(() => customers.filter((c) => c.customerType === "Receiver" && c.status !== false).map(toOption), [customers]);
@@ -201,7 +201,7 @@ export function NewBookingScreen({ navigation, route }: RootScreenProps<"NewBook
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {error && <Notice message={error} tone="danger" />}
 
           {step === 0 && (

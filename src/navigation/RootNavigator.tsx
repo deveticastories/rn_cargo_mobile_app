@@ -43,6 +43,7 @@ import { ReadyToShipScreen, RepackingScreen } from "@/screens/packing/BundleWork
 import { FinanceScreen } from "@/screens/finance/FinanceScreen";
 import { ExpenseListScreen, ExpensesScreen } from "@/screens/finance/ExpensesScreen";
 import { ProfileScreen } from "@/screens/more/ProfileScreen";
+import { WalletScreen } from "@/screens/more/WalletScreen";
 import { ReceiptEntryScreen } from "@/screens/finance/ReceiptEntryScreen";
 import { ReceiptsScreen } from "@/screens/finance/ReceiptsScreen";
 import { MoreScreen } from "@/screens/more/MoreScreen";
@@ -167,6 +168,7 @@ export function RootNavigator() {
             <Stack.Screen name="MasterForm" component={MasterFormScreen} options={{ presentation: "modal" }} />
             <Stack.Screen name="ReceiptEntry" component={ReceiptEntryScreen} options={{ presentation: "modal" }} />
             <Stack.Screen name="ExpenseList" component={ExpenseListScreen} />
+            <Stack.Screen name="Wallet" component={WalletScreen} />
           </>
         ) : (
           <Stack.Screen name="Login" component={LoginScreen} options={{ animationTypeForReplace: "pop" }} />

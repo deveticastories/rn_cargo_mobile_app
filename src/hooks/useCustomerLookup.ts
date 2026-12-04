@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { nameOf } from "@/services/mappers";
 import { useAppSelector } from "@/store/hooks";
 import type { PlaceParts } from "@/components/Place";
 import type { Booking } from "@/types";
@@ -23,7 +24,7 @@ export function useCustomerLookup() {
       map.set(c._id, {
         name: String(c.name ?? ""),
         location: String(c.location ?? ""),
-        country: String(c.country ?? ""),
+        country: nameOf(c.country),
         whatsapp: String(c.whatsapp ?? ""),
         alternativeNo: String(c.alternativeNo ?? ""),
       });

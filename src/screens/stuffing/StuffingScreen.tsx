@@ -1,16 +1,20 @@
 /**
  * Stuffing — the web console's stuffing pages in one tab:
  *   Ready to stuff: fully packed bookings; select some and "Go to stuffing".
- *   Stuffing: the queue sent from Ready to stuff; pick a container, select
- *   bookings and "Submit stuffing" (or send one back).
+ *   The selected bookings' bundles get bundle marks — serial numbers 1, 2, 3…
+ *   in list order — and "Go to stuffing" downloads their container packing
+ *   list as an Excel sheet. Ready to stuff is locked while bookings are still
+ *   waiting on Stuffing — one batch at a time.
+ *   Stuffing: the queue sent from Ready to stuff; pick a container and
+ *   "Submit stuffing" stuffs the whole queue into it (or send one back first).
  *   Stuffed list: every stuffing (container, bookings, date), downloadable as a PDF.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from "react-native";
-import { ArrowLeftRight, Check, Download, FileText, Package, Search, Undo2, X } from "lucide-react-native";
+import { ArrowLeftRight, Check, FileText, Search, Undo2, X } from "lucide-react-native";
 import { showAlert, showError } from "@/components/AppAlert";
 import { Button } from "@/components/Button";
-import { Card, Chip } from "@/components/primitives";
+import { Chip } from "@/components/primitives";
 import { EmptyView, LargeHeader, LoadingView, Notice, Screen } from "@/components/Screen";
 import { SelectField } from "@/components/SelectSheet";
 import { Txt } from "@/components/Txt";
@@ -25,12 +29,14 @@ import { selectAwaitingStuffing, selectPackingByBooking, selectReadyToStuff, sel
 import { fetchBookings, sendBackFromStuffing, sendManyToStuffing } from "@/store/slices/bookingsSlice";
 import { fetchContainers, loadIntoContainer } from "@/store/slices/containersSlice";
 import { fetchFinance } from "@/store/slices/financeSlice";
-import { DownloadTile, StuffedListView } from "@/screens/stuffedContainers/StuffedListView";
+import { StuffedListView } from "@/screens/stuffedContainers/StuffedListView";
 import { fonts, radius } from "@/theme/fonts";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { Booking } from "@/types";
-import { fullDate, shortDate } from "@/utils/format";
+import { bundleBarcodeId } from "@/utils/barcode";
+import { fullDate, markList, shortDate } from "@/utils/format";
 import { downloadTablePdf } from "@/utils/tablePdf";
+import { downloadXlsx, type XlsxCell } from "@/utils/xlsx";
 
 type Tab = "ready" | "stuffing" | "stuffed";
 
@@ -77,7 +83,10 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
   }, [source, query]);
 
   // Only count selections that are still in the list (a refresh may have moved them on).
-  const picked = selected[tab].filter((id) => source.some((b) => b.id === id));
+  // One batch at a time: while bookings sent to Stuffing aren't stuffed yet, Ready to stuff is locked
+  // (and anything ticked there earlier doesn't count).
+  const readyLocked = tab === "ready" && awaiting.length > 0;
+  const picked = readyLocked ? [] : selected[tab].filter((id) => source.some((b) => b.id === id));
   const allPicked = data.length > 0 && data.every((b) => picked.includes(b.id));
   const setPicked = (ids: string[]) => setSelected((s) => ({ ...s, [tab]: ids }));
   const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
@@ -92,92 +101,125 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     setActionError(null);
   };
 
+  /** Moves the selected bookings to Stuffing, then downloads their container packing list (Excel). */
   const goToStuffing = async () => {
-    setMoving(true);
-    setActionError(null);
-    const result = await dispatch(sendManyToStuffing(picked));
-    setMoving(false);
-    if (sendManyToStuffing.rejected.match(result)) return setActionError(result.payload ?? "Couldn't move the bookings to stuffing.");
-    setSelected((s) => ({ ...s, ready: [] }));
-    switchTab("stuffing");
-  };
-
-  const container = stuffable.find((c) => c.id === containerId);
-  const submitStuffing = async () => {
-    if (!container) return setActionError("Choose a container first.");
-    setActionError(null);
-    const result = await dispatch(loadIntoContainer({ containerId: container.id, bookingIds: picked }));
-    if (loadIntoContainer.rejected.match(result)) return setActionError(result.payload ?? "Couldn't submit the stuffing.");
-    showAlert("Stuffing completed", `${picked.length} booking${picked.length === 1 ? "" : "s"} stuffed into ${container.code}.`, { tone: "success" });
-    setSelected((s) => ({ ...s, stuffing: [] }));
-    setContainerId("");
-  };
-
-  // Ready to stuff downloads cover the ticked bookings only.
-  const readyScope = ready.filter((b) => picked.includes(b.id));
-  const packages = useAppSelector((s) => s.containers.packages);
-  const products = useAppSelector((s) => s.masters.products.items);
-  const fabrics = useAppSelector((s) => s.masters.fabrics.items);
-  const units = useAppSelector((s) => s.masters.units.items);
-  /** Bundle mark of each saved bundle: every bundle across all packing lists numbered in id order, like the web. */
-  const markOf = useMemo(() => {
-    const ids = packages.flatMap((p) => p.bundles.map((x) => x.id)).filter(Boolean).sort();
-    return new Map(ids.map((id, i) => [id, i + 1]));
-  }, [packages]);
-
-  /** Container packing list: one row per product line with its bundle mark, quantity and the bundle's weights. */
-  const downloadContainerPackingList = async () => {
     const list = readyScope;
     if (list.length === 0) return;
-    setDownloading("containerPacking");
+    setMoving(true);
+    setActionError(null);
+    // Build the sheet first, while the bookings are still on Ready to stuff.
+    const built = await containerPackingList(list).then(
+      (sheet) => ({ sheet, failure: null }),
+      (e: unknown) => ({ sheet: null, failure: e instanceof Error ? e : new Error("Couldn't read the packing lists.") })
+    );
+    const result = await dispatch(sendManyToStuffing(list.map((b) => b.id)));
+    if (sendManyToStuffing.rejected.match(result)) {
+      setMoving(false);
+      return setActionError(result.payload ?? "Couldn't move the bookings to stuffing.");
+    }
+    setSelected((s) => ({ ...s, ready: [] }));
+    switchTab("stuffing");
     try {
-      const lists = await Promise.all(list.map((b) => packageService.getCached(b.id).catch(() => null)));
-      const nameOf = (items: { _id: string; name?: unknown }[], id?: string) => (id ? str(items.find((x) => x._id === id)?.name) : "") || "-";
-      const bundles = lists
-        .flatMap((l) => l?.bundles ?? [])
-        .map((bundle) => ({ bundle, mark: markOf.get(bundle.id) ?? 0 }))
-        .sort((a, b) => a.mark - b.mark);
-      let qty = 0;
-      let net = 0;
-      let gross = 0;
-      const body = bundles.flatMap(({ bundle, mark }, n) => {
-        net += bundle.netWeight || 0;
-        gross += bundle.grossWeight || 0;
-        const lines: PackingLine[] = bundle.lines.length ? bundle.lines : [{ productId: "", quantity: 0 }];
-        // Mark and weights belong to the bundle, so they print on its first product line only.
-        return lines.map((l, i) => {
-          qty += Number(l.quantity) || 0;
-          return [
-            i === 0 ? String(n + 1) : "",
-            i === 0 ? (mark ? String(mark) : "-") : "",
-            nameOf(products, l.productId),
-            l.quantity ? String(l.quantity) : "-",
-            nameOf(units, l.unitId),
-            nameOf(fabrics, l.fabricId),
-            i === 0 ? `${bundle.netWeight || 0} kg` : "",
-            i === 0 ? `${bundle.grossWeight || 0} kg` : "",
-          ];
-        });
-      });
-      await downloadTablePdf("container-packing-list.pdf", {
+      const { sheet, failure } = built;
+      if (!sheet) throw failure;
+      const stamp = new Date().toISOString().slice(0, 10);
+      await downloadXlsx(`container-packing-list-${stamp}.xlsx`, {
+        name: "Container Packing List",
         title: "CONTAINER PACKING LIST",
         info: [
-          ["No. of Bookings", String(list.length)],
-          ["No. of Bundles", String(bundles.length)],
+          ["No. of Bookings", list.length],
+          ["No. of Bundles", sheet.bundleCount],
           ["Generated On", fullDate(new Date().toISOString())],
         ],
-        head: ["Sl No", "Bundle Mark", "Product Name", "Quantity", "Unit", "Fabric", "N.Wt", "Gr.Wt"],
-        body,
-        foot: ["", "", "Total", String(qty), "", "", `${Math.round(net * 100) / 100} kg`, `${Math.round(gross * 100) / 100} kg`],
+        centered: true,
+        head: sheet.head,
+        rows: sheet.rows,
+        foot: sheet.foot,
+        widths: [12, 16, 18, 28, 10, 10, 18, 11, 11],
       });
     } catch (e) {
-      showError("Couldn't create the PDF", e instanceof Error ? e.message : "Please try again.");
+      showError("Moved to stuffing, but the Excel download failed", e instanceof Error ? e.message : "Please try again.");
     } finally {
-      setDownloading(null);
+      setMoving(false);
     }
   };
 
-  /** Ready to stuff list: booking, sender, receiver, bundle count, bundle marks and booking date. */
+  const container = stuffable.find((c) => c.id === containerId);
+  /** Stuffs every booking on the Stuffing list into the chosen container — the whole batch at once. */
+  const submitStuffing = async () => {
+    if (!container) return setActionError("Choose a container first.");
+    const ids = awaiting.map((b) => b.id);
+    if (ids.length === 0) return;
+    setActionError(null);
+    const result = await dispatch(loadIntoContainer({ containerId: container.id, bookingIds: ids }));
+    if (loadIntoContainer.rejected.match(result)) return setActionError(result.payload ?? "Couldn't submit the stuffing.");
+    showAlert("Stuffing completed", `${ids.length} booking${ids.length === 1 ? "" : "s"} stuffed into ${container.code}.`, { tone: "success" });
+    setContainerId("");
+  };
+
+  // Ready to stuff downloads cover the ticked bookings only, in list order.
+  const readyScope = ready.filter((b) => picked.includes(b.id));
+  const products = useAppSelector((s) => s.masters.products.items);
+  const fabrics = useAppSelector((s) => s.masters.fabrics.items);
+  const units = useAppSelector((s) => s.masters.units.items);
+
+  /** Bundle marks of the selected bookings: serial numbers running across them in list order, bundles in bundle-no order. */
+  const markRanges = useMemo(() => {
+    const ranges = new Map<string, { from: number; to: number }>();
+    let next = 1;
+    for (const b of readyScope) {
+      const count = packing.get(b.id)?.bundleNos.size ?? 0;
+      if (count === 0) continue;
+      ranges.set(b.id, { from: next, to: next + count - 1 });
+      next += count;
+    }
+    return ranges;
+  }, [readyScope, packing]);
+
+  /**
+   * Container packing list of `list`: one row per product line with its bundle mark (serial no),
+   * booking ID, barcode, quantity and the bundle's weights. Numbers stay numbers for Excel.
+   */
+  const containerPackingList = async (list: Booking[]) => {
+    const lists = await Promise.all(list.map((b) => packageService.getCached(b.id).catch(() => null)));
+    const nameOf = (items: { _id: string; name?: unknown }[], id?: string) => (id ? str(items.find((x) => x._id === id)?.name) : "") || "-";
+    // Bundle marks run 1, 2, 3… across the bookings in list order, each booking's bundles by bundle no.
+    const bundles = lists.flatMap((l, i) =>
+      [...(l?.bundles ?? [])].sort((a, b) => a.bundleNo - b.bundleNo).map((bundle) => ({ bundle, booking: list[i] }))
+    );
+    let qty = 0;
+    let net = 0;
+    let gross = 0;
+    const rows: XlsxCell[][] = bundles.flatMap(({ bundle, booking }, n) => {
+      net += bundle.netWeight || 0;
+      gross += bundle.grossWeight || 0;
+      const lines: PackingLine[] = bundle.lines.length ? bundle.lines : [{ productId: "", quantity: 0 }];
+      // Mark, booking, barcode and weights belong to the bundle, so they print on its first product line only.
+      return lines.map((l, i): XlsxCell[] => {
+        qty += Number(l.quantity) || 0;
+        return [
+          i === 0 ? n + 1 : "",
+          i === 0 ? booking.code : "",
+          i === 0 ? bundleBarcodeId(booking.code, bundle.bundleNo) : "",
+          nameOf(products, l.productId),
+          l.quantity ? Number(l.quantity) : "-",
+          nameOf(units, l.unitId),
+          nameOf(fabrics, l.fabricId),
+          i === 0 ? bundle.netWeight || 0 : "",
+          i === 0 ? bundle.grossWeight || 0 : "",
+        ];
+      });
+    });
+    const round = (v: number) => Math.round(v * 100) / 100;
+    return {
+      bundleCount: bundles.length,
+      head: ["Bundle Mark", "Booking ID", "Barcode", "Product Name", "Quantity", "Unit", "Fabric", "N.Wt (kg)", "Gr.Wt (kg)"],
+      rows,
+      foot: ["", "", "", "Total", qty, "", "", round(net), round(gross)] as XlsxCell[],
+    };
+  };
+
+  /** Ready to stuff list: booking, sender, receiver, bundle count, bundle barcodes and booking date. */
   const downloadReadyList = async () => {
     const list = readyScope;
     if (list.length === 0) return;
@@ -191,14 +233,15 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
           ["No. of Bundles", String(total)],
           ["Generated On", fullDate(new Date().toISOString())],
         ],
-        head: ["Sl No", "Booking ID", "Sender", "Receiver", "Bundle Count", "Bundle Mark", "Booking Date"],
+        centered: true,
+        head: ["Sl No", "Booking ID", "Sender", "Receiver", "Bundle Count", "Barcodes", "Booking Date"],
         body: list.map((b, i) => [
           String(i + 1),
           b.code,
           b.sender.name || "-",
           b.receiver.name || "-",
           String(bundlesOf(b)),
-          packing.get(b.id)?.marks.join(", ") || "-",
+          markList(packing.get(b.id)?.barcodes ?? []) || "-",
           fullDate(b.date),
         ]),
         foot: ["", "", "", "Total", String(total), "", ""],
@@ -218,7 +261,6 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
 
   const loading = (status === "loading" || bookingsStatus === "loading") && source.length === 0;
   const submitting = stuffingStatus === "loading";
-  const totalBundles = data.reduce((n, b) => n + bundlesOf(b), 0);
 
   return (
     <Screen>
@@ -255,7 +297,7 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
       ) : loading ? (
         <LoadingView label="Loading stuffing…" />
       ) : (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           ref={listRef}
           data={data}
           keyExtractor={(b) => b.id}
@@ -265,6 +307,13 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
             <>
               {error && <Notice message={error} onRetry={() => dispatch(fetchContainers())} />}
               {actionError && <Notice message={actionError} tone="danger" />}
+              {readyLocked && (
+                <Pressable onPress={() => switchTab("stuffing")} accessibilityRole="button" accessibilityHint="Opens the Stuffing tab">
+                  <Notice
+                    message={`${awaiting.length} booking${awaiting.length === 1 ? " is" : "s are"} still waiting on Stuffing. Stuff ${awaiting.length === 1 ? "it" : "them"} into a container before sending more — tap to open Stuffing.`}
+                  />
+                </Pressable>
+              )}
               {tab === "stuffing" && (
                 <SelectField
                   label="Container"
@@ -277,49 +326,45 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
                   emptyText="No containers free for stuffing. Create one on the web console first."
                 />
               )}
-              {tab === "ready" && data.length > 0 && (
-                <Card style={{ marginBottom: 6 }} padded={false}>
-                  <View style={{ padding: 12 }}>
-                    <View style={styles.downloadsHead}>
-                      <Txt size={14} weight="bold">
-                        Downloads
-                      </Txt>
-                      <Txt size={12.5} muted>
-                        {picked.length ? `${picked.length} selected` : "Select bookings below"}
-                      </Txt>
-                    </View>
-                    <View style={styles.downloads}>
-                      <DownloadTile
-                        icon={Package}
-                        title="Container packing list"
-                        note="Mark, product, qty, weights"
-                        onPress={downloadContainerPackingList}
-                        busy={downloading === "containerPacking"}
-                        disabled={picked.length === 0 || downloading !== null}
-                      />
-                      <DownloadTile
-                        icon={FileText}
-                        title="Download PDF"
-                        note="Bookings, bundles, marks, dates"
-                        onPress={downloadReadyList}
-                        busy={downloading === "readyList"}
-                        disabled={picked.length === 0 || downloading !== null}
-                      />
-                    </View>
-                  </View>
-                </Card>
-              )}
               {data.length > 0 && (
                 <View style={styles.listHead}>
                   <Txt size={13} weight="semibold" muted>
-                    {tab === "ready" ? `${data.length} booking${data.length === 1 ? "" : "s"} · ${totalBundles} bundles` : ""}
+                    {tab === "ready" ? `${data.length} booking${data.length === 1 ? "" : "s"}` : `${awaiting.length} booking${awaiting.length === 1 ? "" : "s"} — all go into the chosen container`}
                   </Txt>
-                  <Pressable onPress={toggleAll} hitSlop={8} style={styles.selectAll} accessibilityRole="checkbox" accessibilityState={{ checked: allPicked }}>
+                  <View style={styles.headActions}>
+                  {tab === "ready" && (
+                    // Ready-to-stuff list of the selected bookings, as a PDF.
+                    <Pressable
+                      onPress={downloadReadyList}
+                      disabled={readyLocked || picked.length === 0 || downloading !== null}
+                      hitSlop={8}
+                      style={[styles.pdfButton, { borderColor: t.border, opacity: readyLocked || picked.length === 0 ? 0.45 : 1 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Download PDF of the selected bookings"
+                      accessibilityState={{ disabled: picked.length === 0 }}
+                    >
+                      {downloading === "readyList" ? <ActivityIndicator size="small" color={t.primary} /> : <FileText size={15} color={t.primary} />}
+                      <Txt size={13} weight="semibold" color={t.primary}>
+                        Download PDF
+                      </Txt>
+                    </Pressable>
+                  )}
+                  {tab === "ready" && (
+                  <Pressable
+                    onPress={toggleAll}
+                    disabled={readyLocked}
+                    hitSlop={8}
+                    style={[styles.selectAll, readyLocked && { opacity: 0.45 }]}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: allPicked, disabled: readyLocked }}
+                  >
                     <Checkbox checked={allPicked} />
                     <Txt size={13} weight="semibold">
                       {allPicked ? "Deselect all" : "Select all"}
                     </Txt>
                   </Pressable>
+                  )}
+                  </View>
                 </View>
               )}
             </>
@@ -337,12 +382,14 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
             <SelectableBooking
               booking={item}
               checked={picked.includes(item.id)}
-              onToggle={() => toggle(item.id)}
+              // Stuffing has no selection: the whole list is stuffed together.
+              onToggle={tab === "ready" ? () => toggle(item.id) : undefined}
               onOpen={() => navigation.navigate("BookingDetail", { id: item.id })}
-              marks={tab === "ready" ? packing.get(item.id)?.marks : undefined}
+              marks={tab === "ready" ? packing.get(item.id)?.barcodes : undefined}
+              markRange={tab === "ready" ? markRanges.get(item.id) : undefined}
               onSendBack={tab === "stuffing" ? () => sendBack(item) : undefined}
               sendingBack={mutatingId === item.id}
-              disabled={submitting}
+              disabled={submitting || readyLocked}
             />
           )}
         />
@@ -352,19 +399,19 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
         <View style={[styles.footer, { backgroundColor: t.bg, borderTopColor: t.border, paddingBottom: 12 }]}>
           {tab === "ready" ? (
             <Button
-              title={`Go to stuffing${picked.length ? ` (${picked.length})` : ""}`}
+              title={moving ? "Moving & creating Excel…" : `Go to stuffing${picked.length ? ` (${picked.length})` : ""}`}
               icon={ArrowLeftRight}
               onPress={goToStuffing}
               loading={moving}
-              disabled={picked.length === 0}
+              disabled={readyLocked || picked.length === 0}
             />
           ) : (
             <Button
-              title={`Submit stuffing${picked.length ? ` (${picked.length})` : ""}`}
+              title={`Submit stuffing (${awaiting.length})`}
               icon={ArrowLeftRight}
               onPress={submitStuffing}
               loading={submitting}
-              disabled={picked.length === 0 || !containerId}
+              disabled={awaiting.length === 0 || !containerId}
             />
           )}
         </View>
@@ -389,15 +436,19 @@ function SelectableBooking({
   onToggle,
   onOpen,
   marks,
+  markRange,
   onSendBack,
   sendingBack,
   disabled,
 }: {
   booking: Booking;
   checked: boolean;
-  onToggle: () => void;
+  /** Tick / untick; without it the row has no checkbox and a tap opens the booking. */
+  onToggle?: () => void;
   onOpen: () => void;
-  marks?: number[];
+  marks?: string[];
+  /** Bundle marks (serial nos) this booking gets while selected. */
+  markRange?: { from: number; to: number };
   onSendBack?: () => void;
   sendingBack: boolean;
   disabled: boolean;
@@ -406,19 +457,19 @@ function SelectableBooking({
   const n = bundlesOf(b);
   return (
     <Pressable
-      onPress={onToggle}
+      onPress={onToggle ?? onOpen}
       onLongPress={onOpen}
       disabled={disabled}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
-      accessibilityHint="Long-press to open the booking"
+      accessibilityRole={onToggle ? "checkbox" : "button"}
+      accessibilityState={onToggle ? { checked } : undefined}
+      accessibilityHint={onToggle ? "Long-press to open the booking" : "Opens the booking"}
       style={({ pressed }) => [
         styles.row,
-        { backgroundColor: t.surface, borderColor: checked ? t.primary : t.border, opacity: pressed ? 0.85 : 1 },
+        { backgroundColor: t.surface, borderColor: checked ? t.primary : t.border, opacity: disabled ? 0.55 : pressed ? 0.85 : 1 },
       ]}
     >
-      <Checkbox checked={checked} />
-      <View style={{ flex: 1, marginLeft: 12 }}>
+      {onToggle && <Checkbox checked={checked} />}
+      <View style={{ flex: 1, marginLeft: onToggle ? 12 : 0 }}>
         <View style={styles.rowTop}>
           <Txt mono size={12.5} weight="semibold" color={t.code}>
             {b.code}
@@ -432,7 +483,12 @@ function SelectableBooking({
         </Txt>
         {marks && (
           <Txt size={12} muted numberOfLines={1} style={{ marginTop: 2 }}>
-            Bundle marks: {marks.length ? marks.join(", ") : "—"}
+            Barcodes: {marks.length ? markList(marks) : "—"}
+          </Txt>
+        )}
+        {markRange && (
+          <Txt size={12} weight="semibold" color={t.primary} style={{ marginTop: 2 }}>
+            Bundle mark{markRange.to > markRange.from ? "s" : ""}: {markRange.to > markRange.from ? `${markRange.from}–${markRange.to}` : markRange.from}
           </Txt>
         )}
         {onSendBack && (
@@ -460,6 +516,6 @@ const styles = StyleSheet.create({
   rowTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   sendBack: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 8 },
   footer: { paddingHorizontal: 20, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
-  downloadsHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  downloads: { gap: 8 },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 14 },
+  pdfButton: { flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1 },
 });

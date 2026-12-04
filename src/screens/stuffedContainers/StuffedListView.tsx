@@ -133,7 +133,7 @@ export function StuffedListView({
   if (status === "loading" && all.length === 0) return <LoadingView label="Loading containers…" />;
 
   return (
-    <FlatList
+    <FlatList showsVerticalScrollIndicator={false}
       data={rows}
       keyExtractor={(r) => r.id}
       contentContainerStyle={styles.list}

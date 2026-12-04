@@ -135,6 +135,12 @@ export function MoreScreen({ navigation }: MoreScreenProps<"MoreHome">) {
                 tone="purple"
                 label="Pre-booking"
                 onPress={() => navigation.navigate("MasterList", { masterKey: "preBookings" })}
+              />
+              <OpRow
+                icon={MASTERS.deliveryAssigns.icon}
+                tone="success"
+                label="Delivery assign"
+                onPress={() => navigation.navigate("MasterList", { masterKey: "deliveryAssigns" })}
                 last
               />
             </Card>

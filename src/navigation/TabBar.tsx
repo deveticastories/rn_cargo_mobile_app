@@ -10,7 +10,7 @@ import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import type { NavigationProp } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
-import { ArrowLeftRight, CalendarClock, ClipboardList, FileText, House, LayoutGrid, Package, Plus, ReceiptText, Ship, Truck, User, Wallet } from "lucide-react-native";
+import { ArrowLeftRight, CalendarClock, ClipboardList, FileText, House, LayoutGrid, Package, Plus, ReceiptText, Ship, Truck, User } from "lucide-react-native";
 import { Txt } from "@/components/Txt";
 import type { RootStackParamList } from "@/navigation/types";
 import { useAppSelector } from "@/store/hooks";
@@ -55,11 +55,10 @@ const FAB_ACTIONS: FabAction[] = [
   { key: "NewBooking", label: "New booking", icon: ClipboardList, open: (nav) => nav.navigate("NewBooking") },
 ];
 // Finance mode: the + button records a receipt instead.
-// Pickup role: a pickup assign, a pre-booking or an expense — no new booking.
+// Pickup role: a pickup assign or a pre-booking — no new booking (expenses open from Profile).
 const PICKUP_ACTIONS: FabAction[] = [
   { key: "pickupAssign", label: "Pickup assign", icon: Truck, open: (nav) => nav.navigate("MasterForm", { masterKey: "pickupAssigns" }) },
   ...FAB_ACTIONS.filter((a) => a.key !== "NewBooking"),
-  { key: "ExpenseList", label: "Expenses", icon: Wallet, open: (nav) => nav.navigate("ExpenseList") },
 ];
 const FINANCE_ACTIONS: FabAction[] = [{ key: "ReceiptEntry", label: "Receipt entry", icon: ReceiptText, open: (nav) => nav.navigate("ReceiptEntry") }];
 

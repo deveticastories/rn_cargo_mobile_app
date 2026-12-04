@@ -31,7 +31,7 @@ import { fetchMaster, saveMaster } from "@/store/slices/mastersSlice";
 import { ensureMaster } from "@/store/ensure";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { BackendDoc, Booking, Invoice } from "@/types";
-import { fullDate, money } from "@/utils/format";
+import { fullDate, markList, money } from "@/utils/format";
 import { downloadInvoicePdf } from "@/utils/invoicePdf";
 import { canonicalPlace, isIndiaToUae } from "@/utils/pricing";
 import { docToFormValues, MASTERS } from "@/features/masters/config";
@@ -164,7 +164,7 @@ export function InvoicesScreen() {
   const printInvoice = async (inv: Invoice) => {
     const b = bookings.find((x) => x.id === inv.bookingId);
     await downloadInvoicePdf(inv, b, receiverParty(b), {
-      marks: (packing.get(inv.bookingId)?.marks ?? []).join(", "),
+      marks: markList(packing.get(inv.bookingId)?.barcodes ?? []),
       productName: (id) => str(products.find((p) => p._id === id)?.name),
     });
   };
@@ -233,7 +233,7 @@ export function InvoicesScreen() {
     <Screen>
       <LargeHeader title="Invoices" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <ScrollView
+        <ScrollView showsVerticalScrollIndicator={false}
           ref={scrollRef}
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}
           keyboardShouldPersistTaps="handled"

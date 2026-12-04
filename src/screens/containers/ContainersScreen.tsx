@@ -104,7 +104,7 @@ export function ContainersScreen({ navigation }: RootScreenProps<"Containers">) 
       {status === "loading" && items.length === 0 ? (
         <LoadingView label="Loading containers…" />
       ) : (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           data={data}
           keyExtractor={(c) => c.id}
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, flexGrow: 1 }}
