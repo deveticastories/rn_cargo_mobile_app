@@ -1,4 +1,4 @@
-/** Profile (Pickup role's last tab) — who's signed in, Wallet and Expenses tiles, appearance and log out. */
+/** Profile (last tab for Pickup, Salesman and Tele Caller logins) — who's signed in, Wallet and Expenses tiles (Pickup only), appearance and log out. */
 import React, { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -12,7 +12,7 @@ import { Segmented } from "@/components/Segmented";
 import { Txt } from "@/components/Txt";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { logout } from "@/store/slices/authSlice";
+import { logout, selectCrmMode } from "@/store/slices/authSlice";
 import { setThemePreference } from "@/store/slices/uiSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { ThemePreference } from "@/types";
@@ -26,6 +26,8 @@ export function ProfileScreen() {
   const version = Constants.expoConfig?.version ?? "1.0.1";
   const [logoutOpen, setLogoutOpen] = useState(false);
   const navigation = useNavigation();
+  // Wallet and Expenses are pickup money; CRM roles don't handle any.
+  const crmMode = useAppSelector(selectCrmMode);
 
   return (
     <Screen>
@@ -52,22 +54,26 @@ export function ProfileScreen() {
         </Card>
 
         {/* Same tile grid as the More screen's Masters: Wallet and Expenses each open their own screen. */}
-        <SectionTitle title="Masters" />
-        <View style={styles.grid}>
-          <Card style={styles.gridItem} onPress={() => navigation.navigate("Wallet")}>
-            <IconTile icon={WalletCards} tone="success" size={38} />
-            <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
-              Wallet
-            </Txt>
-          </Card>
-          <Card style={styles.gridItem} onPress={() => navigation.navigate("ExpenseList")}>
-            <IconTile icon={Wallet} tone="warning" size={38} />
-            <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
-              Expenses
-            </Txt>
-          </Card>
-          <View style={styles.gridGap} />
-        </View>
+        {!crmMode && (
+          <>
+            <SectionTitle title="Masters" />
+            <View style={styles.grid}>
+              <Card style={styles.gridItem} onPress={() => navigation.navigate("Wallet")}>
+                <IconTile icon={WalletCards} tone="success" size={38} />
+                <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
+                  Wallet
+                </Txt>
+              </Card>
+              <Card style={styles.gridItem} onPress={() => navigation.navigate("ExpenseList")}>
+                <IconTile icon={Wallet} tone="warning" size={38} />
+                <Txt size={12.5} weight="semibold" style={{ marginTop: 8 }} numberOfLines={1}>
+                  Expenses
+                </Txt>
+              </Card>
+              <View style={styles.gridGap} />
+            </View>
+          </>
+        )}
 
         <SectionTitle title="Appearance" />
         <Segmented

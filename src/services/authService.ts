@@ -26,15 +26,7 @@ export function roleName(role: unknown): string {
 }
 
 export async function loginRequest(email: string, password: string): Promise<{ token: string; user: AuthUser }> {
-  if (__DEV__) console.log("[login] request", { url: API_ENDPOINTS.AUTH.LOGIN, email });
-  let data: LoginResponse;
-  try {
-    ({ data } = await api.post<LoginResponse>(API_ENDPOINTS.AUTH.LOGIN, { email, password }, { skipAuth: true }));
-  } catch (err) {
-    if (__DEV__) console.log("[login] error", err);
-    throw err;
-  }
-  if (__DEV__) console.log("[login] response", JSON.stringify(data, null, 2));
+  const { data } = await api.post<LoginResponse>(API_ENDPOINTS.AUTH.LOGIN, { email, password }, { skipAuth: true });
   if (!data.token || !data.user) throw new ApiError(data.message || "Invalid email or password.", 401);
   return {
     token: data.token,

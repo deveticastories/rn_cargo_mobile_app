@@ -21,6 +21,21 @@ export function bundleBarcodeId(bookingCode: string, bundleNo: number): string {
   return `${bookingCode}_${String(bundleNo).padStart(2, "0")}`;
 }
 
+/**
+ * Reads what a scanner returned from one of our labels: the full details text
+ * ("Bundle: BK1023_03 (3 of 5)\nBooking ID: BK1023…"), a bare bundle ID ("BK1023_03")
+ * or just a booking ID ("BK1023"). `bundleId` is null when no bundle number was found.
+ */
+export function parseScannedBarcode(raw: string): { bookingCode: string; bundleId: string | null; bundleNo: number | null } | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const id = text.match(/Bundle:\s*(\S+)/i)?.[1] ?? text.split(/\s/)[0];
+  const bundle = id.match(/^(.+)_(\d+)$/);
+  if (bundle) return { bookingCode: bundle[1], bundleId: bundleBarcodeId(bundle[1], Number(bundle[2])), bundleNo: Number(bundle[2]) };
+  const booking = text.match(/Booking ID:\s*(\S+)/i)?.[1] ?? id;
+  return { bookingCode: booking, bundleId: null, bundleNo: null };
+}
+
 /** Barcode IDs in bundle order ("…_02" before "…_10"). */
 export function sortBarcodeIds(ids: string[]): string[] {
   return [...new Set(ids)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));

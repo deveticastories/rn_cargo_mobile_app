@@ -74,6 +74,25 @@ export const bookingService = {
     const { data } = await api.get(API_ENDPOINTS.BOOKINGS.BASE);
     return listFrom(data, "bookingList").map(toBooking);
   },
+  /** One booking's details — `GET /bookings/:id` (the booking's database id). */
+  async getById(id: string): Promise<Booking> {
+    const { data } = await api.get(API_ENDPOINTS.BOOKINGS.BY_ID(id));
+    // The booking comes as { booking }, { data } or the document itself, depending on the backend build.
+    const doc = [itemFrom(data, "booking"), itemFrom(data, "data"), data as BackendDoc].find((d) => d && d._id);
+    if (!doc) throw new Error("The booking details came back empty.");
+    return toBooking(doc);
+  },
+  /**
+   * The details of the booking with this booking ID (e.g. "BK1023", any case), or null if there's none.
+   * The details API takes the database id, so the booking ID is matched to it first — from
+   * `known` (bookings already loaded) when it's there, otherwise from the bookings list.
+   */
+  async getByCode(code: string, known: Booking[] = []): Promise<Booking | null> {
+    const wanted = code.trim().toLowerCase();
+    const match = (list: Booking[]) => list.find((b) => b.code.toLowerCase() === wanted);
+    const found = match(known) ?? match(await bookingService.list());
+    return found ? bookingService.getById(found.id) : null;
+  },
   async create(input: BookingInput): Promise<Booking> {
     const { data } = await api.post(API_ENDPOINTS.BOOKINGS.BASE, toPayload(input));
     return toBooking(itemFrom(data, "booking"));

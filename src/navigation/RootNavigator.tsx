@@ -9,8 +9,9 @@
  *   │   ├─ Invoices        (web console's Invoicing: generate invoice)
  *   │   ├─ DeliveryNotes   (web console's Invoicing: generate delivery note)
  *   │   ├─ Stuffing
- *   │   └─ More → stack: MoreHome · Finance · Expenses · BookingReports · Receipts · MasterList · StuffedContainers · StuffedContainer
+ *   │   └─ More → stack: MoreHome · Finance · Expenses · BookingReports · Receipts · MasterList · StuffedContainers · StuffedContainer · Crm
  *   ├─ BookingDetail
+ *   ├─ BundleDetail
  *   ├─ Containers   (from More → Masters)
  *   ├─ Repacking · ReadyToShip   (packing lists, from Booking detail)
  *   ├─ NewBooking   (modal)
@@ -26,7 +27,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { StatusBar } from "expo-status-bar";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { selectFinanceMode, selectPickupMode, sessionExpired } from "@/store/slices/authSlice";
+import { selectFinanceMode, selectCrmMode, selectPickupMode, sessionExpired } from "@/store/slices/authSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import { msUntilExpiry } from "@/utils/jwt";
 import { useBootstrapData } from "@/hooks/useBootstrapData";
@@ -34,6 +35,10 @@ import { LoginScreen } from "@/screens/auth/LoginScreen";
 import { DashboardScreen } from "@/screens/dashboard/DashboardScreen";
 import { BookingsScreen } from "@/screens/bookings/BookingsScreen";
 import { BookingDetailScreen } from "@/screens/bookings/BookingDetailScreen";
+import { BundleDetailScreen } from "@/screens/stuffing/BundleDetailScreen";
+import { CrmLeadFormScreen } from "@/screens/crm/CrmLeadFormScreen";
+import { CrmScreen } from "@/screens/crm/CrmScreen";
+import { SalesHomeScreen, SalesLeadsScreen, SalesRevisitsScreen, TeleCallsScreen, TeleCompletedScreen } from "@/screens/crm/CrmTabScreens";
 import { NewBookingScreen } from "@/screens/bookings/NewBookingScreen";
 import { ContainersScreen } from "@/screens/containers/ContainersScreen";
 import { StuffingScreen } from "@/screens/stuffing/StuffingScreen";
@@ -71,6 +76,7 @@ function MoreNavigator() {
       <MoreStack.Screen name="MasterList" component={MasterListScreen} />
       <MoreStack.Screen name="StuffedContainers" component={StuffedContainersScreen} />
       <MoreStack.Screen name="StuffedContainer" component={StuffedContainerScreen} />
+      <MoreStack.Screen name="Crm" component={CrmScreen} />
     </MoreStack.Navigator>
   );
 }
@@ -96,6 +102,27 @@ function MainTabs() {
   const financeMode = useAppSelector(selectFinanceMode);
   // The Pickup role gets Pickup / Pre-book / Profile instead of Bookings / Stuffing / More.
   const pickupMode = useAppSelector(selectPickupMode);
+  // CRM roles: the CRM is their whole app. Salesmen log visits and revisits; tele callers make follow-up calls.
+  const crmMode = useAppSelector(selectCrmMode);
+  if (crmMode === "sales") {
+    return (
+      <Tabs.Navigator backBehavior="history" tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
+        <Tabs.Screen name="Home" component={SalesHomeScreen} />
+        <Tabs.Screen name="Leads" component={SalesLeadsScreen} />
+        <Tabs.Screen name="Revisits" component={SalesRevisitsScreen} />
+        <Tabs.Screen name="Profile" component={ProfileScreen} />
+      </Tabs.Navigator>
+    );
+  }
+  if (crmMode === "tele") {
+    return (
+      <Tabs.Navigator backBehavior="history" tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
+        <Tabs.Screen name="Calls" component={TeleCallsScreen} />
+        <Tabs.Screen name="Completed" component={TeleCompletedScreen} />
+        <Tabs.Screen name="Profile" component={ProfileScreen} />
+      </Tabs.Navigator>
+    );
+  }
   if (pickupMode) {
     return (
       <Tabs.Navigator tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
@@ -157,6 +184,7 @@ export function RootNavigator() {
           <>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="BookingDetail" component={BookingDetailScreen} />
+            <Stack.Screen name="BundleDetail" component={BundleDetailScreen} />
             <Stack.Screen name="Containers" component={ContainersScreen} />
             <Stack.Screen name="Repacking" component={RepackingScreen} />
             <Stack.Screen name="ReadyToShip" component={ReadyToShipScreen} />
@@ -169,6 +197,7 @@ export function RootNavigator() {
             <Stack.Screen name="ReceiptEntry" component={ReceiptEntryScreen} options={{ presentation: "modal" }} />
             <Stack.Screen name="ExpenseList" component={ExpenseListScreen} />
             <Stack.Screen name="Wallet" component={WalletScreen} />
+            <Stack.Screen name="CrmLeadForm" component={CrmLeadFormScreen} options={{ presentation: "modal" }} />
           </>
         ) : (
           <Stack.Screen name="Login" component={LoginScreen} options={{ animationTypeForReplace: "pop" }} />

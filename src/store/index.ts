@@ -5,6 +5,7 @@ import { cacheListener } from "./cache";
 import authReducer, { logout, sessionExpired } from "./slices/authSlice";
 import bookingsReducer from "./slices/bookingsSlice";
 import containersReducer from "./slices/containersSlice";
+import crmReducer from "./slices/crmSlice";
 import financeReducer from "./slices/financeSlice";
 import mastersReducer from "./slices/mastersSlice";
 import uiReducer from "./slices/uiSlice";
@@ -14,6 +15,7 @@ const appReducer = combineReducers({
   ui: uiReducer,
   bookings: bookingsReducer,
   containers: containersReducer,
+  crm: crmReducer,
   finance: financeReducer,
   masters: mastersReducer,
 });

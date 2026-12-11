@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { InteractionManager } from "react-native";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { ensureBookings, ensureContainers, ensureFinance, ensureMaster } from "@/store/ensure";
-import { selectPickupMode } from "@/store/slices/authSlice";
+import { selectCrmMode, selectPickupMode } from "@/store/slices/authSlice";
 import { prewarmPdfFonts } from "@/utils/downloads";
 
 /**
@@ -12,7 +12,13 @@ import { prewarmPdfFonts } from "@/utils/downloads";
 export function useBootstrapData() {
   const dispatch = useAppDispatch();
   const pickupMode = useAppSelector(selectPickupMode);
+  const crmMode = useAppSelector(selectCrmMode);
   useEffect(() => {
+    // CRM roles (Salesman / Tele Caller) only use the CRM, which loads its own lists; the team gives names.
+    if (crmMode) {
+      dispatch(ensureMaster("team"));
+      return;
+    }
     dispatch(ensureFinance());
     dispatch(ensureMaster("team"));
     dispatch(ensureMaster("pickupAssigns"));
@@ -27,7 +33,7 @@ export function useBootstrapData() {
     if (pickupMode) return;
     const task = InteractionManager.runAfterInteractions(prewarmPdfFonts);
     return () => task.cancel();
-  }, [dispatch, pickupMode]);
+  }, [dispatch, pickupMode, crmMode]);
 }
 
 /** Pull-to-refresh helper: runs the given loads and tracks the spinner. */

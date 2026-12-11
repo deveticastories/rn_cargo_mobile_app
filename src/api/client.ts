@@ -8,7 +8,7 @@
  *  - retries GETs on network errors / 408 / 429 / 5xx gateway errors
  *  - turns every failure into an `ApiError` with a human message
  */
-import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 import { API_BASE_URL, READ_TIMEOUT_MS, RETRY_DELAYS_MS, WRITE_TIMEOUT_MS } from "@/config/env";
 import { isTokenValid } from "@/utils/jwt";
 
@@ -18,8 +18,6 @@ declare module "axios" {
     skipAuth?: boolean;
     /** Internal retry counter for GETs. */
     retryCount?: number;
-    /** Set by the request interceptor so logs can show how long a call took. */
-    startedAt?: number;
   }
 }
 
@@ -80,113 +78,8 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     }
     config.headers.set("Authorization", `Bearer ${accessToken}`);
   }
-  config.startedAt = Date.now();
-  logRequest(config);
   return config;
 });
-
-// ---------------------------------------------------------------------------
-// Dev-only console logging of every API call (full URL, body, response, error)
-// ---------------------------------------------------------------------------
-const LOG_API = __DEV__;
-const SENSITIVE_KEYS = new Set(["password", "confirmPassword", "newPassword", "oldPassword"]);
-
-function fullUrl(config?: InternalAxiosRequestConfig): string {
-  if (!config) return "(unknown url)";
-  return axios.getUri(config);
-}
-
-function maskBody(body: unknown): unknown {
-  let value = body;
-  if (typeof value === "string") {
-    try { value = JSON.parse(value); } catch { return value; }
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, SENSITIVE_KEYS.has(k) ? "***" : v])
-  );
-}
-
-function maskHeaders(headers: unknown): Record<string, unknown> {
-  const plain = (headers && typeof (headers as { toJSON?: () => unknown }).toJSON === "function"
-    ? (headers as { toJSON: () => unknown }).toJSON()
-    : headers ?? {}) as Record<string, unknown>;
-  const out = { ...plain };
-  const auth = out.Authorization ?? out.authorization;
-  if (typeof auth === "string") out.Authorization = `${auth.slice(0, 20)}…`;
-  delete out.authorization;
-  return out;
-}
-
-function pretty(value: unknown): string {
-  if (value === undefined) return "undefined";
-  try { return JSON.stringify(value, null, 2); } catch { return String(value); }
-}
-
-function elapsed(config?: InternalAxiosRequestConfig): string {
-  return config?.startedAt ? `${Date.now() - config.startedAt}ms` : "?";
-}
-
-function logRequest(config: InternalAxiosRequestConfig) {
-  if (!LOG_API) return;
-  const method = (config.method ?? "get").toUpperCase();
-  const retry = config.retryCount ? ` (retry ${config.retryCount})` : "";
-  console.log(
-    `
-➡️  [API REQUEST] ${method} ${fullUrl(config)}${retry}` +
-      `
-   Base URL : ${config.baseURL ?? ""}` +
-      `
-   Endpoint : ${config.url ?? ""}` +
-      `
-   Params   : ${pretty(config.params)}` +
-      `
-   Headers  : ${pretty(maskHeaders(config.headers))}` +
-      `
-   Body     : ${pretty(maskBody(config.data))}`
-  );
-}
-
-function logResponse(response: AxiosResponse) {
-  if (!LOG_API) return;
-  const { config } = response;
-  console.log(
-    `
-✅ [API RESPONSE] ${(config.method ?? "get").toUpperCase()} ${fullUrl(config)}` +
-      `
-   Status   : ${response.status} ${response.statusText ?? ""} (${elapsed(config)})` +
-      `
-   Data     : ${pretty(response.data)}`
-  );
-}
-
-function logError(error: AxiosError) {
-  if (!LOG_API) return;
-  const config = error.config;
-  const res = error.response;
-  console.log(
-    `
-❌ [API ERROR] ${(config?.method ?? "get").toUpperCase()} ${fullUrl(config)}` +
-      `
-   Base URL : ${config?.baseURL ?? ""}` +
-      `
-   Endpoint : ${config?.url ?? ""}` +
-      `
-   Status   : ${res ? `${res.status} ${res.statusText ?? ""}` : "no response"} (${elapsed(config)})` +
-      `
-   Code     : ${error.code ?? ""}` +
-      `
-   Message  : ${error.message}` +
-      `
-   Params   : ${pretty(config?.params)}` +
-      `
-   Body     : ${pretty(maskBody(config?.data))}` +
-      `
-   Resp Hdrs: ${pretty(res?.headers)}` +
-      `
-   Resp Data: ${pretty(res?.data)}`
-  );
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -212,20 +105,12 @@ function toApiError(error: AxiosError<{ message?: string }>): ApiError {
 }
 
 api.interceptors.response.use(
-  (response) => {
-    logResponse(response);
-    return response;
-  },
+  (response) => response,
   async (error: unknown) => {
-    if (error instanceof ApiError) {
-      if (LOG_API) console.log(`\n❌ [API ERROR] ${error.status} ${error.message}`);
-      throw error;
-    }
+    if (error instanceof ApiError) throw error;
     if (!axios.isAxiosError(error)) {
-      if (LOG_API) console.log("\n❌ [API ERROR] non-axios error", error);
       throw new ApiError("Something went wrong. Please try again.", NETWORK_ERROR_STATUS);
     }
-    logError(error);
 
     const apiError = toApiError(error as AxiosError<{ message?: string }>);
     const config = error.config;

@@ -7,12 +7,14 @@
  *   waiting on Stuffing — one batch at a time.
  *   Stuffing: the queue sent from Ready to stuff; pick a container and
  *   "Submit stuffing" stuffs the whole queue into it (or send one back first).
+ *   Scan (camera button by the search): opens the scanned bundle's details page.
  *   Stuffed list: every stuffing (container, bookings, date), downloadable as a PDF.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from "react-native";
-import { ArrowLeftRight, Check, FileText, Search, Undo2, X } from "lucide-react-native";
+import { ArrowLeftRight, Check, FileText, ScanLine, Search, X } from "lucide-react-native";
 import { showAlert, showError } from "@/components/AppAlert";
+import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { Button } from "@/components/Button";
 import { Chip } from "@/components/primitives";
 import { EmptyView, LargeHeader, LoadingView, Notice, Screen } from "@/components/Screen";
@@ -26,14 +28,14 @@ import { useTabScrollReset } from "@/hooks/useTabScrollReset";
 import type { TabScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { selectAwaitingStuffing, selectPackingByBooking, selectReadyToStuff, selectStuffableContainers } from "@/store/selectors";
-import { fetchBookings, sendBackFromStuffing, sendManyToStuffing } from "@/store/slices/bookingsSlice";
+import { fetchBookings, sendManyToStuffing } from "@/store/slices/bookingsSlice";
 import { fetchContainers, loadIntoContainer } from "@/store/slices/containersSlice";
 import { fetchFinance } from "@/store/slices/financeSlice";
 import { StuffedListView } from "@/screens/stuffedContainers/StuffedListView";
 import { fonts, radius } from "@/theme/fonts";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { Booking } from "@/types";
-import { bundleBarcodeId } from "@/utils/barcode";
+import { bundleBarcodeId, parseScannedBarcode } from "@/utils/barcode";
 import { fullDate, markList, shortDate } from "@/utils/format";
 import { downloadTablePdf } from "@/utils/tablePdf";
 import { downloadXlsx, type XlsxCell } from "@/utils/xlsx";
@@ -53,7 +55,7 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
   const stuffable = useAppSelector(selectStuffableContainers);
   const { stuffings, status, error, stuffingStatus } = useAppSelector((s) => s.containers);
   const bookingsStatus = useAppSelector((s) => s.bookings.status);
-  const mutatingId = useAppSelector((s) => s.bookings.mutatingId);
+  const allBookings = useAppSelector((s) => s.bookings.items);
 
   // Product, fabric, unit and pricing names for the Stuffed list's booking details and the packing list PDF.
   useEffect(() => {
@@ -70,6 +72,7 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
   const [moving, setMoving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
 
   const load = useCallback(() => Promise.all([dispatch(fetchContainers()), dispatch(fetchBookings()), dispatch(fetchFinance())]), [dispatch]);
   const { refreshing, onRefresh } = useRefresh(load);
@@ -142,6 +145,37 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     } finally {
       setMoving(false);
     }
+  };
+
+  /** One scanned label ("BK1023_01" = booking BK1023, bundle 1): close the camera and open the bundle's details. */
+  const onScan = (raw: string) => {
+    const parsed = parseScannedBarcode(raw);
+    if (!parsed) return;
+    setScanning(false);
+    const booking = allBookings.find((b) => b.code.toLowerCase() === parsed.bookingCode.toLowerCase());
+    // Bundle mark, when the booking is on the Stuffing list or ticked on Ready to stuff.
+    const markList = booking && awaiting.some((b) => b.id === booking.id) ? awaiting : readyScope;
+    navigation.navigate("BundleDetail", {
+      bookingCode: booking?.code ?? parsed.bookingCode,
+      bundleNo: parsed.bundleNo,
+      mark: booking ? bundleMark(markList, booking.id, parsed.bundleNo) : null,
+      raw,
+    });
+  };
+
+  /** The bundle mark (serial no) of one bundle — or the range of a whole booking — counting through `list` in order. */
+  const bundleMark = (list: Booking[], bookingId: string, bundleNo: number | null) => {
+    let next = 1;
+    for (const b of list) {
+      const nos = [...(packing.get(b.id)?.bundleNos ?? [])].sort((x, y) => x - y);
+      if (b.id === bookingId) {
+        if (bundleNo == null) return nos.length ? { from: next, to: next + nos.length - 1 } : null;
+        const i = nos.indexOf(bundleNo);
+        return i < 0 ? null : { from: next + i, to: next + i };
+      }
+      next += nos.length;
+    }
+    return null;
   };
 
   const container = stuffable.find((c) => c.id === containerId);
@@ -253,12 +287,6 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     }
   };
 
-  const sendBack = async (b: Booking) => {
-    setActionError(null);
-    const result = await dispatch(sendBackFromStuffing(b.id));
-    if (sendBackFromStuffing.rejected.match(result)) setActionError(result.payload ?? "Couldn't send the booking back.");
-  };
-
   const loading = (status === "loading" || bookingsStatus === "loading") && source.length === 0;
   const submitting = stuffingStatus === "loading";
 
@@ -272,8 +300,8 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
           <Chip label={TAB_LABEL.stuffed} count={stuffings.length} active={tab === "stuffed"} onPress={() => switchTab("stuffed")} />
         </ScrollView>
       </View>
-      <View style={{ paddingHorizontal: 20, marginBottom: 8 }}>
-        <View style={[styles.search, { backgroundColor: t.surface, borderColor: t.border }]}>
+      <View style={{ paddingHorizontal: 20, marginBottom: 8, flexDirection: "row", gap: 10 }}>
+        <View style={[styles.search, { flex: 1 }, { backgroundColor: t.surface, borderColor: t.border }]}>
           <Search size={17} color={t.textMuted} />
           <TextInput
             value={query}
@@ -290,6 +318,17 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
             </Pressable>
           ) : null}
         </View>
+        {tab !== "stuffed" && (
+          <Pressable
+            onPress={() => setScanning(true)}
+            hitSlop={6}
+            style={[styles.scanButton, { backgroundColor: t.primary }]}
+            accessibilityRole="button"
+            accessibilityLabel="Scan bundle barcode"
+          >
+            <ScanLine size={20} color={t.onPrimary} />
+          </Pressable>
+        )}
       </View>
 
       {tab === "stuffed" ? (
@@ -387,8 +426,6 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
               onOpen={() => navigation.navigate("BookingDetail", { id: item.id })}
               marks={tab === "ready" ? packing.get(item.id)?.barcodes : undefined}
               markRange={tab === "ready" ? markRanges.get(item.id) : undefined}
-              onSendBack={tab === "stuffing" ? () => sendBack(item) : undefined}
-              sendingBack={mutatingId === item.id}
               disabled={submitting || readyLocked}
             />
           )}
@@ -416,6 +453,12 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
           )}
         </View>
       )}
+      <BarcodeScanner
+        visible={scanning}
+        title="Scan bundle"
+        onClose={() => setScanning(false)}
+        onScan={onScan}
+      />
     </Screen>
   );
 }
@@ -437,8 +480,6 @@ function SelectableBooking({
   onOpen,
   marks,
   markRange,
-  onSendBack,
-  sendingBack,
   disabled,
 }: {
   booking: Booking;
@@ -449,8 +490,6 @@ function SelectableBooking({
   marks?: string[];
   /** Bundle marks (serial nos) this booking gets while selected. */
   markRange?: { from: number; to: number };
-  onSendBack?: () => void;
-  sendingBack: boolean;
   disabled: boolean;
 }) {
   const t = useTheme();
@@ -491,14 +530,6 @@ function SelectableBooking({
             Bundle mark{markRange.to > markRange.from ? "s" : ""}: {markRange.to > markRange.from ? `${markRange.from}–${markRange.to}` : markRange.from}
           </Txt>
         )}
-        {onSendBack && (
-          <Pressable onPress={onSendBack} disabled={sendingBack || disabled} hitSlop={6} style={styles.sendBack} accessibilityLabel={`Send ${b.code} back to Ready to stuff`}>
-            {sendingBack ? <ActivityIndicator size="small" color={t.primary} /> : <Undo2 size={14} color={t.primary} />}
-            <Txt size={12.5} weight="semibold" color={t.primary}>
-              Send back
-            </Txt>
-          </Pressable>
-        )}
       </View>
     </Pressable>
   );
@@ -514,8 +545,8 @@ const styles = StyleSheet.create({
   checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "flex-start", padding: 14, borderRadius: radius.lg, borderWidth: 1, marginBottom: 10 },
   rowTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  sendBack: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 8 },
   footer: { paddingHorizontal: 20, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   headActions: { flexDirection: "row", alignItems: "center", gap: 14 },
+  scanButton: { width: 46, height: 46, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
   pdfButton: { flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1 },
 });

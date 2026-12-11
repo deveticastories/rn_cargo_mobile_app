@@ -46,4 +46,9 @@ export const API_ENDPOINTS = {
     ...crud("/receipt-entries"),
     DELIVERY_PARTNER_STATUS: (id: string) => `/receipt-entries/${id}/delivery-partner-status`,
   },
+  /** CRM (web console's /admin/crm): salesmen's daily visits (leads) and tele callers' follow-up calls. */
+  CRM: {
+    DAILY_VISITS: crud("/crm/daily-visits"),
+    FOLLOW_UP_CALLS: crud("/crm/follow-up-calls"),
+  },
 } as const;

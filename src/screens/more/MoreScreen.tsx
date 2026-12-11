@@ -3,7 +3,7 @@ import React, { useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Constants from "expo-constants";
-import { ChartColumn, ChevronRight, FileBarChart, LogOut, ReceiptText, Ship, Wallet } from "lucide-react-native";
+import { ChartColumn, ChevronRight, FileBarChart, Handshake, LogOut, ReceiptText, Ship, Wallet } from "lucide-react-native";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge, Card, IconTile, SectionTitle } from "@/components/primitives";
 import { LargeHeader, Screen } from "@/components/Screen";
@@ -146,6 +146,12 @@ export function MoreScreen({ navigation }: MoreScreenProps<"MoreHome">) {
             </Card>
           </>
         )}
+
+        {/* CRM — leads, inactive customers and follow-up calls (every role: salesmen and tele callers see their own). */}
+        <SectionTitle title="Sales" />
+        <Card padded={false}>
+          <OpRow icon={Handshake} tone="purple" label="CRM" onPress={() => navigation.navigate("Crm")} last />
+        </Card>
 
         {/* Appearance */}
         <SectionTitle title="Appearance" />

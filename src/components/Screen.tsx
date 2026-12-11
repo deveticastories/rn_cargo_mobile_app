@@ -1,9 +1,10 @@
 /** Screen scaffolding: safe-area container, large-title header, and centred navigation header. */
 import React from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 import { TriangleAlert, Inbox, RefreshCw } from "lucide-react-native";
 import { useTheme } from "@/theme/ThemeProvider";
+import { SkeletonList } from "./Skeleton";
 import { Txt } from "./Txt";
 
 export function Screen({ children, edges = ["top"], style }: { children: React.ReactNode; edges?: Edge[]; style?: StyleProp<ViewStyle> }) {
@@ -38,16 +39,9 @@ export function NavHeader({ left, title, right }: { left?: React.ReactNode; titl
   );
 }
 
-export function LoadingView({ label = "Loading…" }: { label?: string }) {
-  const t = useTheme();
-  return (
-    <View style={styles.center}>
-      <ActivityIndicator color={t.primary} />
-      <Txt muted size={13} style={{ marginTop: 10 }}>
-        {label}
-      </Txt>
-    </View>
-  );
+/** Page loader: skeleton rows in the shape of a list. `label` is read out by screen readers. */
+export function LoadingView({ label = "Loading…", rows = 6 }: { label?: string; rows?: number }) {
+  return <SkeletonList label={label} rows={rows} />;
 }
 
 export function EmptyView({ title, message }: { title: string; message?: string }) {

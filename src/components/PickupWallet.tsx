@@ -4,7 +4,7 @@
  * amount of every pickup assign marked Paid (what the pickup boy paid the
  * transport) — the balance, and the history of those payments.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Truck } from "lucide-react-native";
 import { Card, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
@@ -43,29 +43,6 @@ export function PickupWallet() {
   const usedTotal = used.reduce((sum, u) => sum + u.amount, 0);
   const balance = credited - usedTotal;
   const shown = showAll ? used : used.slice(0, PAGE);
-
-  // Dev only: what the wallet is worked out from, printed to the Metro console whenever it changes.
-  useEffect(() => {
-    if (!__DEV__) return;
-    const credits = creditNotes.filter((n) => n.assigned === PICKUP_BOY);
-    console.log(
-      "[Wallet]",
-      JSON.stringify(
-        {
-          balance,
-          credited,
-          usedTotal,
-          credits: credits.map((n) => ({ id: n.id, date: n.date, amount: n.amount, assigned: n.assigned, description: n.description })),
-          otherCreditNotes: creditNotes.length - credits.length,
-          used: used.map((u) => ({ id: u.id, lrNo: u.lrNo, transport: u.transport, date: u.date, amount: u.amount })),
-          pickupsTotal: pickups.length,
-          unpaidPickups: pickups.filter((p) => p.paymentStatus !== "Paid").length,
-        },
-        null,
-        2
-      )
-    );
-  }, [creditNotes, pickups, used, credited, usedTotal, balance]);
 
   return (
     <>

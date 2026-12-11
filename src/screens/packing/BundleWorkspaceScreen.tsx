@@ -26,6 +26,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge, Card, Chip, IconButton, SectionTitle } from "@/components/primitives";
 import { NavHeader, Notice, Screen } from "@/components/Screen";
 import { SelectField, type SelectOption } from "@/components/SelectSheet";
+import { Bone, SkeletonGroup } from "@/components/Skeleton";
 import { TextField } from "@/components/TextField";
 import { Txt } from "@/components/Txt";
 import { useCustomerLookup } from "@/hooks/useCustomerLookup";
@@ -589,7 +590,11 @@ function BundleWorkspace({
                     Bundle
                   </Txt>
                   {loadingList ? (
-                    <ActivityIndicator color={t.primary} style={{ marginVertical: 12 }} />
+                    <SkeletonGroup label="Loading bundles" style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+                      {[0, 1, 2, 3].map((i) => (
+                        <Bone key={i} w={64} h={34} r={17} />
+                      ))}
+                    </SkeletonGroup>
                   ) : (
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
                       {bundleNos.map((n) => (

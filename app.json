@@ -50,6 +50,13 @@
       ],
       "react-native-blob-util",
       "expo-asset",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Cargo Admin to use the camera to scan bundle barcodes.",
+          "recordAudioAndroid": false
+        }
+      ],
       "./plugins/withNotifeeMaven"
     ],
     "extra": {

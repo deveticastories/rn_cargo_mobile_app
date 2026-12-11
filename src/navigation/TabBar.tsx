@@ -10,11 +10,29 @@ import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import type { NavigationProp } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
-import { ArrowLeftRight, CalendarClock, ClipboardList, FileText, House, LayoutGrid, Package, Plus, ReceiptText, Ship, Truck, User } from "lucide-react-native";
+import {
+  ArrowLeftRight,
+  CalendarClock,
+  CalendarSync,
+  CircleCheck,
+  ClipboardList,
+  FileText,
+  House,
+  LayoutGrid,
+  Package,
+  PhoneCall,
+  Plus,
+  ReceiptText,
+  Ship,
+  Truck,
+  User,
+  UserPlus,
+  Users,
+} from "lucide-react-native";
 import { Txt } from "@/components/Txt";
 import type { RootStackParamList } from "@/navigation/types";
 import { useAppSelector } from "@/store/hooks";
-import { selectFinanceMode, selectPickupMode } from "@/store/slices/authSlice";
+import { selectCrmMode, selectFinanceMode, selectPickupMode } from "@/store/slices/authSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 
 const ICONS = {
@@ -27,6 +45,10 @@ const ICONS = {
   PreBookings: CalendarClock,
   Profile: User,
   More: LayoutGrid,
+  Leads: Users,
+  Revisits: CalendarSync,
+  Calls: PhoneCall,
+  Completed: CircleCheck,
 } as const;
 /** Tab labels where the route name isn't short enough to show as-is. */
 const LABELS: Record<string, string> = { DeliveryNotes: "Delivery", PreBookings: "Pre-book" };
@@ -53,13 +75,17 @@ type FabAction = { key: string; label: string; icon: typeof Ship; open: (nav: Na
 const FAB_ACTIONS: FabAction[] = [
   { key: "preBooking", label: "Pre-booking", icon: CalendarClock, open: (nav) => nav.navigate("MasterForm", { masterKey: "preBookings" }) },
   { key: "NewBooking", label: "New booking", icon: ClipboardList, open: (nav) => nav.navigate("NewBooking") },
+  // CRM: the only place a lead is added from (salesmen's + opens it straight away).
+  { key: "CrmLeadForm", label: "New lead", icon: UserPlus, open: (nav) => nav.navigate("CrmLeadForm") },
 ];
 // Finance mode: the + button records a receipt instead.
 // Pickup role: a pickup assign or a pre-booking — no new booking (expenses open from Profile).
 const PICKUP_ACTIONS: FabAction[] = [
   { key: "pickupAssign", label: "Pickup assign", icon: Truck, open: (nav) => nav.navigate("MasterForm", { masterKey: "pickupAssigns" }) },
-  ...FAB_ACTIONS.filter((a) => a.key !== "NewBooking"),
+  ...FAB_ACTIONS.filter((a) => a.key === "preBooking"),
 ];
+// Salesman: log a visit. Tele callers have nothing to create, so their bar has no + button.
+const SALES_ACTIONS: FabAction[] = [{ key: "CrmLeadForm", label: "New lead", icon: UserPlus, open: (nav) => nav.navigate("CrmLeadForm") }];
 const FINANCE_ACTIONS: FabAction[] = [{ key: "ReceiptEntry", label: "Receipt entry", icon: ReceiptText, open: (nav) => nav.navigate("ReceiptEntry") }];
 
 export function TabBar({ state, navigation }: BottomTabBarProps) {
@@ -67,7 +93,9 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const financeMode = useAppSelector(selectFinanceMode);
   const pickupMode = useAppSelector(selectPickupMode);
-  const actions = financeMode ? FINANCE_ACTIONS : pickupMode ? PICKUP_ACTIONS : FAB_ACTIONS;
+  const crmMode = useAppSelector(selectCrmMode);
+  const actions =
+    crmMode === "tele" ? [] : crmMode === "sales" ? SALES_ACTIONS : financeMode ? FINANCE_ACTIONS : pickupMode ? PICKUP_ACTIONS : FAB_ACTIONS;
   const anim = useRef(new Animated.Value(0)).current;
   const [open, setOpen] = useState(false);
   const [bar, setBar] = useState({ y: 0, width: 0 });
@@ -197,19 +225,29 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
       >
         {/* The + button sits in the middle: first half of the tabs before it, the rest after. */}
         {state.routes.slice(0, half).map((_, i) => renderTab(i))}
-        <View style={styles.fabSlot}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={open ? "Close menu" : "Create"}
-            accessibilityState={{ expanded: open }}
-            onPress={() => (open ? closeMenu() : openMenu())}
-            style={({ pressed }) => [styles.fabShadow, { shadowColor: t.primary, opacity: pressed ? 0.85 : 1 }]}
-          >
-            <LinearGradient colors={t.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.fab}>
-              <Plus size={26} color={t.onPrimary} strokeWidth={2.4} />
-            </LinearGradient>
-          </Pressable>
-        </View>
+        {actions.length > 0 && (
+          <View style={styles.fabSlot}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={open ? "Close menu" : crmMode === "sales" ? "New lead" : "Create"}
+              accessibilityState={{ expanded: open }}
+              onPress={() => {
+                if (open) return closeMenu();
+                // A salesman's only action (New lead) opens straight away instead of fanning out one tile.
+                if (crmMode === "sales") {
+                  const root = navigation.getParent<NavigationProp<RootStackParamList>>();
+                  return root && actions[0].open(root);
+                }
+                openMenu();
+              }}
+              style={({ pressed }) => [styles.fabShadow, { shadowColor: t.primary, opacity: pressed ? 0.85 : 1 }]}
+            >
+              <LinearGradient colors={t.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.fab}>
+                <Plus size={26} color={t.onPrimary} strokeWidth={2.4} />
+              </LinearGradient>
+            </Pressable>
+          </View>
+        )}
         {state.routes.slice(half).map((_, i) => renderTab(half + i))}
       </View>
     </>

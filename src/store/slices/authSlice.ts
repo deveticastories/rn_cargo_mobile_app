@@ -140,5 +140,15 @@ export const selectSuperAdmin = (s: { auth: AuthState }) => isSuperAdminRole(s.a
 export const isPickupRole = (role?: unknown) => /^pickup$/i.test(roleName(role).trim());
 export const selectPickupMode = (s: { auth: AuthState }) => isPickupRole(s.auth.user?.role);
 
+/**
+ * CRM roles get the CRM as their whole app: a Salesman logs visits (leads) and revisits, a Tele Caller makes
+ * follow-up calls. Matched loosely ("Salesman", "Sales Executive", "Tele Caller", "Telecaller"…).
+ */
+export const isSalesRole = (role?: unknown) => /sales/i.test(roleName(role));
+export const isTeleRole = (role?: unknown) => /tele/i.test(roleName(role));
+export type CrmMode = "sales" | "tele" | null;
+export const selectCrmMode = (s: { auth: AuthState }): CrmMode =>
+  isSalesRole(s.auth.user?.role) ? "sales" : isTeleRole(s.auth.user?.role) ? "tele" : null;
+
 export const { sessionExpired, clearAuthError } = authSlice.actions;
 export default authSlice.reducer;

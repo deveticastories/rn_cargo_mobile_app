@@ -6,6 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { SkeletonList } from "@/components/Skeleton";
 import { ChevronDown, ChevronLeft, ChevronRight, Download } from "lucide-react-native";
 import { showError } from "@/components/AppAlert";
 import { Badge, Card, DashedDivider, IconButton, Stat } from "@/components/primitives";
@@ -301,7 +302,7 @@ export function StuffedBookingCard({
           <View style={{ height: 14 }} />
           <SectionHead title="Bundles" loading={downloading === `bundles-${b.id}`} onDownload={lines.length ? downloadBundles : undefined} />
           {list === undefined ? (
-            <ActivityIndicator color={t.primary} style={{ marginVertical: 10 }} />
+            <SkeletonList rows={2} card={false} label="Loading bundles" style={{ paddingHorizontal: 0, paddingTop: 0 }} />
           ) : lines.length === 0 ? (
             <Txt size={12.5} muted>
               No packing list saved for this booking's bundles.

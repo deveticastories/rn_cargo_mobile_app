@@ -5,6 +5,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { SkeletonList } from "@/components/Skeleton";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, MapPin, Phone, Tag, Truck } from "lucide-react-native";
 import { showError } from "@/components/AppAlert";
 import { DatePickerField } from "@/components/DatePickerField";
@@ -272,7 +273,7 @@ export function BookingReportsScreen({ navigation }: MoreScreenProps<"BookingRep
         </Card>
 
         {bookingsStatus === "loading" && bookings.length === 0 ? (
-          <ActivityIndicator color={t.primary} style={{ marginTop: 24 }} />
+          <SkeletonList rows={4} label="Loading bookings" style={{ paddingHorizontal: 0, paddingTop: 12 }} />
         ) : groups.length === 0 ? (
           <EmptyView title="No stuffed bookings" message="No bookings made in the selected dates have been stuffed yet." />
         ) : (
