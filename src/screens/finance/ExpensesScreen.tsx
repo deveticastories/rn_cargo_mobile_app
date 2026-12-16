@@ -201,7 +201,7 @@ function ExpenseSheet({ visible, onClose }: { visible: boolean; onClose: () => v
           <Segmented options={["Cash", "UPI"] as const} value={paymentType} onChange={setPaymentType} />
           <View style={{ height: 14 }} />
           <TextField label="Description" value={description} onChangeText={setDescription} placeholder="Optional" />
-          <Button title="Save expense" icon={Plus} onPress={save} loading={saving} />
+          <Button title="Save expense" onPress={save} loading={saving} />
         </View>
       </KeyboardAvoidingView>
     </Modal>

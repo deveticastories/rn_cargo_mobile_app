@@ -13,6 +13,7 @@ import { SelectField, type SelectOption } from "@/components/SelectSheet";
 import { TextField } from "@/components/TextField";
 import { Place } from "@/components/Place";
 import { Txt } from "@/components/Txt";
+import { countryNameFrom } from "@/hooks/useCustomerLookup";
 import type { RootScreenProps } from "@/navigation/types";
 import { nameOf, refField, str } from "@/services/mappers";
 import type { BookingInput } from "@/services/bookingService";
@@ -71,13 +72,18 @@ export function NewBookingScreen({ navigation, route }: RootScreenProps<"NewBook
     dispatch(ensureMaster("customers"));
     dispatch(ensureMaster("pickupAssigns"));
     dispatch(ensureMaster("pickupPartners"));
+    dispatch(ensureMaster("countries"));
   }, [dispatch]);
+
+  // Customers' countries can be ids: show the country's name from the countries API, never the id.
+  const countries = useAppSelector((s) => s.masters.countries.items);
+  const countryName = (v: unknown) => countryNameFrom(countries, v);
 
   const toOption = (c: BackendDoc): SelectOption => ({
     value: c._id,
     label: str(c.name),
-    sublabel: [str(c.location), nameOf(c.country)].filter(Boolean).join(", "),
-    sublabelNode: <Place location={str(c.location)} country={nameOf(c.country)} />,
+    sublabel: [str(c.location), countryName(c.country)].filter(Boolean).join(", "),
+    sublabelNode: <Place location={str(c.location)} country={countryName(c.country)} />,
   });
   const senders = useMemo(() => customers.filter((c) => c.customerType === "Sender" && c.status !== false).map(toOption), [customers]);
   const receivers = useMemo(() => customers.filter((c) => c.customerType === "Receiver" && c.status !== false).map(toOption), [customers]);

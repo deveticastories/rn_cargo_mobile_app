@@ -33,6 +33,8 @@ export const API_ENDPOINTS = {
     ...crud("/bookings"),
     PACKAGE_LIST_STATUS: (id: string) => `/bookings/${id}/package-list-status`,
     STUFF_STATUS: (id: string) => `/bookings/${id}/stuff-status`,
+    /** Bundle marks (serial nos) of several bookings at once, set on "Go to stuffing". */
+    BUNDLE_MARK: "/bookings/bundle-mark",
     /** Stuffed bookings whose receiver is outside the UAE — the ones a delivery partner is assigned to. */
     OUTSIDE_UAE: "/bookings/outside-uae",
   },
@@ -41,6 +43,10 @@ export const API_ENDPOINTS = {
   PACKAGES: { BASE: "/packages", BY_ID: (id: string) => `/packages/${id}`, BY_BOOKING: (id: string) => `/packages/booking/${id}` },
   INVOICES: { BASE: "/invoices", BY_ID: (id: string) => `/invoices/${id}` },
   CREDIT_NOTES: crud("/credit-notes"),
+  /** Petty cash totals: cash in hand, daily expenses, pickup payments and the balance after them. */
+  PETTY_CASH: "/petty-cash",
+  /** Pickup payments made from petty cash (the Pickup role's Wallet "Used"). */
+  PETTY_CASH_PICKUP_PAYMENTS: "/petty-cash/pickup-payments",
   DAILY_EXPENSES: crud("/daily-expenses"),
   RECEIPT_ENTRIES: {
     ...crud("/receipt-entries"),

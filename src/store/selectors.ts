@@ -113,11 +113,20 @@ export const selectPackingByBooking = createSelector(
   }
 );
 
-/** Ready to stuff: not yet sent to stuffing, and every bundle is on the packing list. */
+/**
+ * The packing list is complete: cargo-backend marks it "Added" (Ready to ship bookings), or
+ * every bundle has its packing list. The server status wins — the bundle count can differ from
+ * the packing list's bundles (e.g. after repacking), which must not hold the booking back.
+ */
+export function isPackingListDone(b: Booking, packing: Map<string, { bundleNos: Set<number> }>): boolean {
+  if (b.repackingStatus === "Ready to Ship" && b.packageListStatus === "Added") return true;
+  const { packed, total } = packedProgress(b, packing);
+  return packed >= total;
+}
+
+/** Ready to stuff: not yet sent to stuffing, and the packing list is complete. */
 export const selectReadyToStuff = createSelector([selectBookingsSorted, selectPackingByBooking], (bookings, packing) =>
-  bookings.filter(
-    (b) => b.stuffStatus === "Pending" && (packing.get(b.id)?.bundleNos.size ?? 0) >= Math.max(1, b.actualBundle || b.bundleCount || 1)
-  )
+  bookings.filter((b) => b.stuffStatus === "Pending" && isPackingListDone(b, packing))
 );
 
 export type BookingListTab = "packingList" | "readyToStuff" | "stuffing" | "stuffed";
@@ -141,8 +150,7 @@ export function packedProgress(b: Booking, packing: Map<string, { bundleNos: Set
 export function bookingListTab(b: Booking, packing: Map<string, { bundleNos: Set<number> }>): BookingListTab {
   if (b.stuffStatus === "Stuffed") return "stuffed";
   if (b.stuffStatus === "Ready to Stuff") return "stuffing";
-  const { packed, total } = packedProgress(b, packing);
-  return packed >= total ? "readyToStuff" : "packingList";
+  return isPackingListDone(b, packing) ? "readyToStuff" : "packingList";
 }
 
 /** The stuffing queue: sent from Ready to stuff and waiting for a container. */

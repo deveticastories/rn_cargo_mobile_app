@@ -14,6 +14,11 @@ export function str(value: unknown): string {
   return value == null ? "" : String(value);
 }
 
+/** A MongoDB id (24 hex chars) — what an unpopulated ref (e.g. a customer's country) looks like. Never shown to users. */
+export function isObjectId(value: string): boolean {
+  return /^[a-f0-9]{24}$/i.test(value);
+}
+
 /** A reference's name whether the API sent it populated ({ _id, name }) or as plain text (e.g. a customer's country). */
 export function nameOf(value: unknown): string {
   return value && typeof value === "object" ? str(refField(value, "name")) : str(value);

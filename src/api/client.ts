@@ -91,6 +91,14 @@ function isSessionError(status: number, message: string): boolean {
 function toApiError(error: AxiosError<{ message?: string }>): ApiError {
   if (!error.response) {
     const timedOut = error.code === "ECONNABORTED" || error.code === "ETIMEDOUT";
+    const { method, baseURL, url, timeout } = error.config ?? {};
+    console.log(timedOut ? "[api] request timed out" : "[api] couldn't reach the server", {
+      method: method?.toUpperCase(),
+      url: `${baseURL ?? ""}${url ?? ""}`,
+      code: error.code,
+      message: error.message,
+      timeout,
+    });
     return new ApiError(
       timedOut
         ? "The server is taking too long to respond. Please try again."

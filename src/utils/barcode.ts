@@ -1,12 +1,10 @@
 /**
  * Bundle barcodes. Every confirmed bundle gets an ID — the booking ID, "_", then the
  * bundle number padded to two digits (booking BK1023 with 3 bundles gives
- * BK1023_01, BK1023_02 and BK1023_03) — and a PDF417 barcode.
+ * BK1023_01, BK1023_02 and BK1023_03) — and a Code 128 barcode.
  *
- * PDF417 is a stacked barcode (the kind on shipping labels and ID cards) that holds
- * the bundle's details as plain text (`bundleBarcodeText`): bundle number, booking ID,
- * booking date, sender, receiver and products. A PDF417 / 2D scanner shows them with
- * no app or internet. The ID is printed under the barcode too. `pdf417Svg` draws it;
+ * Code 128 is the ordinary one-row barcode; it holds only the barcode ID
+ * ("BK1023_03"), which is printed under the barcode too. `code128Svg` draws it;
  * the Barcode component shows it on screen and `downloadBarcodeLabelsPdf` prints it.
  *
  * Encoded by bwip-js's "generic" build: it has no other dependencies (the package's
@@ -70,24 +68,6 @@ export function bundleBarcodeText(i: BundleBarcodeInfo): string {
     .replace(/·/g, "-");
 }
 
-/** UTF-8 bytes of `text`, one character per byte (what bwip-js encodes). */
-function utf8Bytes(text: string): string {
-  let out = "";
-  for (const ch of text) {
-    const c = ch.codePointAt(0) ?? 0;
-    const bytes =
-      c < 0x80
-        ? [c]
-        : c < 0x800
-          ? [0xc0 | (c >> 6), 0x80 | (c & 0x3f)]
-          : c < 0x10000
-            ? [0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)]
-            : [0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)];
-    out += String.fromCharCode(...bytes);
-  }
-  return out;
-}
-
 export interface BarcodeSvg {
   svg: string;
   /** The drawing's size (its viewBox), for keeping its proportions. */
@@ -96,55 +76,28 @@ export interface BarcodeSvg {
 }
 
 /**
- * `text` as a PDF417 barcode SVG. Plain English text is encoded as is; text with other
- * letters (e.g. Malayalam or Arabic names) goes as UTF-8 with an ECI marker so scanners
- * show it correctly.
+ * `text` as a Code 128 barcode SVG: the plain one-row barcode any laser or camera
+ * scanner reads. Widths are in modules (the narrowest bar).
  */
-export function pdf417Svg(text: string): BarcodeSvg {
-  const ascii = !/[^\x00-\x7f]/.test(text);
-  // The module grid only (bwip-js's own SVG is many touching shapes, which phones
-  // anti-alias into faint seams); we draw it below as solid, slightly overlapping bars.
-  const [sym] = bwip.raw({
-    bcid: "pdf417",
-    // ECI 26 = UTF-8. With `parse`, "^" starts an escape, so a literal one is written ^094.
-    text: ascii ? text : `^ECI000026${utf8Bytes(text).replace(/\^/g, "^094")}`,
-    parse: !ascii,
-    // PDF417 options bwip-js passes straight through (not in its typings).
-    ...({ columns: 6 } as object),
-  }) as { pixs: number[]; pixx: number }[];
-  const cols = sym.pixx;
-  const rows = sym.pixs.length / cols;
-  const ROW_H = 3; // each row 3 modules tall, the usual PDF417 proportion
-  const QUIET = 2; // blank modules around the symbol
-  const OVERLAP = 0.15; // each row reaches slightly into the next, so no hairline gaps
-
+export function code128Svg(text: string): BarcodeSvg {
+  // bwip-js gives the bar/space widths, starting with a bar.
+  const [sym] = bwip.raw({ bcid: "code128", text }) as { sbs: number[] }[];
+  const QUIET = 10; // blank modules either side, as Code 128 requires
+  const BAR_H = 40;
+  let x = QUIET;
   let d = "";
-  for (let r = 0; r < rows; r++) {
-    const y = QUIET + r * ROW_H;
-    const h = ROW_H + (r < rows - 1 ? OVERLAP : 0);
-    for (let c = 0; c < cols; ) {
-      if (!sym.pixs[r * cols + c]) {
-        c++;
-        continue;
-      }
-      const start = c;
-      while (c < cols && sym.pixs[r * cols + c]) c++;
-      d += `M${QUIET + start} ${y}h${c - start}v${h}h${start - c}z`;
-    }
-  }
-  const width = cols + QUIET * 2;
-  const height = rows * ROW_H + QUIET * 2;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`;
-  return { svg, width, height };
+  sym.sbs.forEach((w, i) => {
+    if (i % 2 === 0) d += `M${x} 0h${w}v${BAR_H}h${-w}z`;
+    x += w;
+  });
+  const width = x + QUIET;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${BAR_H}" preserveAspectRatio="none" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`;
+  return { svg, width, height: BAR_H };
 }
 
-/** `pdf417Svg`, falling back to just the bundle ID if the details can't be encoded. */
-export function bundleBarcodeSvg(data: string, barcodeId: string): BarcodeSvg {
-  try {
-    return pdf417Svg(data || barcodeId);
-  } catch {
-    return pdf417Svg(barcodeId);
-  }
+/** The bundle's barcode: it holds the barcode ID only (`_data` is kept for callers but not encoded). */
+export function bundleBarcodeSvg(_data: string, barcodeId: string): BarcodeSvg {
+  return code128Svg(barcodeId);
 }
 
 export interface BarcodeLabel {
@@ -155,7 +108,7 @@ export interface BarcodeLabel {
   data: string;
 }
 
-/** One A4 sheet (or more) of barcode labels, two per row, to cut out and stick on the bundles. */
+/** One A4 sheet (or more) of small barcode labels, three per row, to cut out and stick on the bundles. */
 export async function downloadBarcodeLabelsPdf(
   fileName: string,
   booking: { code: string; date: string; sender: string; receiver: string },
@@ -164,7 +117,7 @@ export async function downloadBarcodeLabelsPdf(
   const label = (l: BarcodeLabel) => `<div class="label">
     <div class="top"><b>${esc(booking.code)}</b><span>Bundle ${l.bundleNo} of ${l.bundleCount}</span></div>
     <div class="parties">${esc(booking.sender)} → ${esc(booking.receiver)}</div>
-    <div class="bars">${bundleBarcodeSvg(l.data, l.barcodeId).svg.replace("<svg ", '<svg width="100%" ')}</div>
+    <div class="bars">${bundleBarcodeSvg(l.data, l.barcodeId).svg.replace("<svg ", '<svg width="100%" height="100%" ')}</div>
     <div class="id">${esc(l.barcodeId)}</div>
     ${booking.date ? `<div class="date">${esc(booking.date)}</div>` : ""}
   </div>`;
@@ -172,13 +125,14 @@ export async function downloadBarcodeLabelsPdf(
     @page { size: A4; margin: 10mm; }
     * { box-sizing: border-box; }
     body { font-family: Helvetica, Arial, sans-serif; color: #000; margin: 0; }
-    .grid { display: flex; flex-wrap: wrap; gap: 6mm; }
-    .label { width: calc(50% - 3mm); border: 0.8pt dashed #000; padding: 4mm 5mm; page-break-inside: avoid; break-inside: avoid; }
-    .top { display: flex; justify-content: space-between; font-size: 11pt; }
-    .parties { font-size: 8.5pt; margin: 1.5mm 0 3mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .grid { display: flex; flex-wrap: wrap; gap: 5mm; }
+    .label { width: calc((100% - 10mm) / 3); border: 0.6pt dashed #000; padding: 2.5mm 3mm; page-break-inside: avoid; break-inside: avoid; }
+    .top { display: flex; justify-content: space-between; font-size: 8pt; }
+    .parties { font-size: 7pt; margin: 1mm 0 2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bars { width: 48mm; max-width: 100%; height: 12mm; margin: 0 auto; }
     .bars svg { display: block; }
-    .id { text-align: center; font-family: "Courier New", monospace; font-weight: bold; font-size: 13pt; letter-spacing: 1px; margin-top: 1.5mm; }
-    .date { text-align: center; font-size: 8pt; margin-top: 1mm; }
+    .id { text-align: center; font-family: "Courier New", monospace; font-weight: bold; font-size: 9pt; letter-spacing: 0.5px; margin-top: 1mm; }
+    .date { text-align: center; font-size: 6.5pt; margin-top: 0.5mm; }
   </style></head><body><div class="grid">${labels.map(label).join("")}</div></body></html>`;
   await downloadPdf({ fileName, html, size: A4_PORTRAIT });
 }

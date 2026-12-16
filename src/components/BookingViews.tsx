@@ -3,6 +3,7 @@ import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Line } from "react-native-svg";
 import { Ship } from "lucide-react-native";
+import { isObjectId } from "@/services/mappers";
 import { bookingStage, STAGE_META } from "@/store/selectors";
 import type { Tone } from "@/theme/palette";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -21,7 +22,9 @@ export function bookingUnits(b: Booking): string {
 
 export function receiverPlace(b: Booking, lookup?: { location?: string; country?: string }): string {
   const location = b.receiver.location || lookup?.location || "";
-  const country = b.receiver.country || lookup?.country || "";
+  // A country id (unpopulated ref) is never shown: use the looked-up name instead.
+  const own = b.receiver.country && !isObjectId(b.receiver.country) ? b.receiver.country : "";
+  const country = own || lookup?.country || "";
   return [location, country].filter(Boolean).join(", ");
 }
 

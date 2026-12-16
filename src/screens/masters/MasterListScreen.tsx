@@ -21,7 +21,7 @@ import { ensureMaster } from "@/store/ensure";
 import { fonts, radius } from "@/theme/fonts";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { BackendDoc } from "@/types";
-import { num, refField, str } from "@/services/mappers";
+import { isObjectId, num, refField, str } from "@/services/mappers";
 import { money, shortDate } from "@/utils/format";
 
 export function MasterListScreen({ navigation, route }: MoreScreenProps<"MasterList">) {
@@ -67,12 +67,29 @@ function MasterListView({ masterKey, onBack, noAdd }: { masterKey: MasterKey; on
   );
   const { refreshing, onRefresh } = useRefresh(load);
 
+  /**
+   * A record as it's shown: a country saved as a bare id (e.g. a customer's) becomes its country record,
+   * so the list shows "KUWAIT", never the id — or nothing when the id isn't a known country.
+   */
+  const countries = useAppSelector((s) => s.masters.countries.items);
+  const forDisplay = useCallback(
+    (d: BackendDoc): BackendDoc => {
+      const c = d.country;
+      if (typeof c !== "string" || !isObjectId(c)) return d;
+      return { ...d, country: countries.find((x) => x._id === c) ?? "" };
+    },
+    [countries]
+  );
+
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     const sorted = [...entry.items].sort((a, b) => (a._id < b._id ? 1 : -1));
     if (!q) return sorted;
-    return sorted.filter((d) => `${def.primary(d)} ${def.secondary(d)}`.toLowerCase().includes(q));
-  }, [entry.items, query, def]);
+    return sorted.filter((d) => {
+      const shown = forDisplay(d);
+      return `${def.primary(shown)} ${def.secondary(shown)}`.toLowerCase().includes(q);
+    });
+  }, [entry.items, query, def, forDisplay]);
 
   const activating = toggling !== null && !isActive(def, toggling);
   const confirmToggle = async () => {
@@ -151,6 +168,7 @@ function MasterListView({ masterKey, onBack, noAdd }: { masterKey: MasterKey; on
               );
             }
             const extra = def.badge?.(item);
+            const shown = forDisplay(item);
             return (
               <Card
                 onPress={() => navigation.navigate("MasterForm", { masterKey: def.key, id: item._id })}
@@ -159,10 +177,10 @@ function MasterListView({ masterKey, onBack, noAdd }: { masterKey: MasterKey; on
                 <IconTile icon={def.icon} tone={def.tone} size={40} />
                 <View style={{ flex: 1, marginHorizontal: 12 }}>
                   <Txt size={15} weight="bold" numberOfLines={1}>
-                    {def.primarySegs ? <PlaceSegs segs={def.primarySegs(item)} /> : def.primary(item) || "—"}
+                    {def.primarySegs ? <PlaceSegs segs={def.primarySegs(shown)} /> : def.primary(shown) || "—"}
                   </Txt>
                   <Txt size={12.5} muted numberOfLines={1} style={{ marginTop: 2 }}>
-                    {def.secondarySegs ? <PlaceSegs segs={def.secondarySegs(item)} /> : def.secondary(item) || " "}
+                    {def.secondarySegs ? <PlaceSegs segs={def.secondarySegs(shown)} /> : def.secondary(shown) || " "}
                   </Txt>
                 </View>
                 <View style={{ alignItems: "flex-end", gap: 6 }}>

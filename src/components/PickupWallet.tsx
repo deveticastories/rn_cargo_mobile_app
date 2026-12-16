@@ -9,6 +9,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Truck } from "lucide-react-native";
 import { Card, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
 import { Txt } from "@/components/Txt";
+import type { PickupPayment } from "@/services/financeService";
 import { refField, str } from "@/services/mappers";
 import { useAppSelector } from "@/store/hooks";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -17,7 +18,11 @@ import { money, shortDate } from "@/utils/format";
 const PICKUP_BOY = "Our Pickup Boy";
 const PAGE = 5;
 
-export function PickupWallet() {
+/**
+ * `payments`: pickup payments from `GET /petty-cash/pickup-payments` — used for "Used" and its history.
+ * Without them (not loaded / the call failed) the wallet falls back to the pickup assigns marked Paid.
+ */
+export function PickupWallet({ payments }: { payments?: { total: number | null; entries: PickupPayment[] } | null }) {
   const t = useTheme();
   const creditNotes = useAppSelector((s) => s.finance.creditNotes);
   const financeStatus = useAppSelector((s) => s.finance.status);
@@ -25,22 +30,23 @@ export function PickupWallet() {
   const [showAll, setShowAll] = useState(false);
 
   const credited = useMemo(() => creditNotes.filter((n) => n.assigned === PICKUP_BOY).reduce((sum, n) => sum + n.amount, 0), [creditNotes]);
-  // Paid pickups, newest payment first (a pickup is last updated when it's marked Paid).
-  const used = useMemo(
-    () =>
-      pickups
-        .filter((p) => p.paymentStatus === "Paid")
-        .map((p) => ({
-          id: p._id,
-          lrNo: str(p.lrNo),
-          transport: str(refField(p.transport, "name")) || "Transport",
-          date: str(p.updatedAt ?? p.createdAt),
-          amount: Number(p.amount ?? 0),
-        }))
-        .sort((a, b) => (b.date > a.date ? 1 : -1)),
-    [pickups]
-  );
-  const usedTotal = used.reduce((sum, u) => sum + u.amount, 0);
+  // Newest payment first: from the pickup-payments API, else the Paid pickups (last updated when marked Paid).
+  const used = useMemo(() => {
+    const list: PickupPayment[] = payments
+      ? payments.entries.map((p) => ({ ...p, transport: p.transport || "Transport" }))
+      : pickups
+          .filter((p) => p.paymentStatus === "Paid")
+          .map((p) => ({
+            id: p._id,
+            lrNo: str(p.lrNo),
+            transport: str(refField(p.transport, "name")) || "Transport",
+            date: str(p.updatedAt ?? p.createdAt),
+            amount: Number(p.amount ?? 0),
+          }));
+    return [...list].sort((a, b) => (b.date > a.date ? 1 : -1));
+  }, [payments, pickups]);
+  // The API's own total when it sends one; otherwise the sum of the entries.
+  const usedTotal = payments?.total ?? used.reduce((sum, u) => sum + u.amount, 0);
   const balance = credited - usedTotal;
   const shown = showAll ? used : used.slice(0, PAGE);
 

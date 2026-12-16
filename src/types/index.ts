@@ -135,6 +135,16 @@ export interface DailyExpense {
   description?: string;
 }
 
+/** Petty cash totals from `GET /petty-cash`. */
+export interface PettyCashSummary {
+  /** Funds put into petty cash. */
+  cashInHand: number;
+  dailyExpense: number;
+  pickupPayments: number;
+  /** Cash in hand less daily expenses and pickup payments (negative when overspent). */
+  balance: number;
+}
+
 /** Who a petty-cash fund is given to (the web console's two choices). */
 export const FUND_ASSIGNEES = ["Our Pickup Boy", "Other"] as const;
 export type FundAssignee = (typeof FUND_ASSIGNEES)[number];

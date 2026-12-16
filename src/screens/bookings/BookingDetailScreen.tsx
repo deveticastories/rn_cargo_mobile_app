@@ -15,7 +15,7 @@ import { useRefresh } from "@/hooks/useBootstrapData";
 import { useCustomerLookup } from "@/hooks/useCustomerLookup";
 import type { RootScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { bookingStage, packedProgress, selectPackingByBooking, STAGE_META } from "@/store/selectors";
+import { bookingStage, isPackingListDone, selectPackingByBooking, STAGE_META } from "@/store/selectors";
 import { ensureMaster } from "@/store/ensure";
 import { deleteBooking, fetchBookings } from "@/store/slices/bookingsSlice";
 import { fetchContainers } from "@/store/slices/containersSlice";
@@ -113,13 +113,11 @@ export function BookingDetailScreen({ navigation, route }: RootScreenProps<"Book
 
   const stage = bookingStage(booking);
   // Bundles with a saved packing list vs the bundles the booking has (as on the Bookings list).
-  const { packed: packedBundles, total: totalBundles } = packedProgress(booking, packing);
-  const allBundlesPacked = packedBundles >= totalBundles;
+  const allBundlesPacked = isPackingListDone(booking, packing);
   const steps = progressSteps(booking, allBundlesPacked);
-  // A bundle still without its packing list (or the status not "Added" yet) → finish it on Package ready first.
-  // Goes by the bundles themselves too: the status can say "Added" while a bundle is still missing.
+  // Packing list not marked "Added" yet → finish it on Package ready first.
   const needsPackingList =
-    booking.repackingStatus === "Ready to Ship" && booking.stuffStatus !== "Stuffed" && (!allBundlesPacked || booking.packageListStatus !== "Added");
+    booking.repackingStatus === "Ready to Ship" && booking.stuffStatus !== "Stuffed" && booking.packageListStatus !== "Added";
   const toPackageReady = { title: "Package ready", onPress: () => navigation.navigate("ReadyToShip", { bookingId: booking.id }) };
   const currentIndex = steps.findIndex((s) => !s.done);
   const senderInfo = lookup.map.get(booking.sender.id);

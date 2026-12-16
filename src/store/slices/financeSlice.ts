@@ -1,7 +1,7 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { errorMessage } from "@/api/client";
 import { financeService, type FundInput } from "@/services/financeService";
-import type { CreditNoteEntry, DailyExpense, Invoice, LoadStatus, ReceiptEntry } from "@/types";
+import type { CreditNoteEntry, DailyExpense, Invoice, LoadStatus, PettyCashSummary, ReceiptEntry } from "@/types";
 import { createAppAsyncThunk } from "../thunk";
 import { cacheHydrated } from "../cacheActions";
 
@@ -10,6 +10,8 @@ interface FinanceState {
   receipts: ReceiptEntry[];
   expenses: DailyExpense[];
   creditNotes: CreditNoteEntry[];
+  /** Petty cash totals from cargo-backend; null until first loaded. */
+  pettyCash: PettyCashSummary | null;
   status: LoadStatus;
   error: string | null;
 }
@@ -19,30 +21,37 @@ const initialState: FinanceState = {
   receipts: [],
   expenses: [],
   creditNotes: [],
+  pettyCash: null,
   status: "idle",
   error: null,
 };
 
 /**
- * Loads all four finance lists side by side. One failing list (e.g. a role
+ * Loads the finance lists and petty cash totals side by side. One failing list (e.g. a role
  * without access) shouldn't blank the others, so each settles independently.
  */
 export const fetchFinance = createAppAsyncThunk("finance/fetch", async (_: void, { getState }) => {
   const prev = getState().finance;
-  const [invoices, receipts, expenses, creditNotes] = await Promise.allSettled([
+  const [invoices, receipts, expenses, creditNotes, pettyCash] = await Promise.allSettled([
     financeService.listInvoices(),
     financeService.listReceipts(),
     financeService.listExpenses(),
     financeService.listCreditNotes(),
+    financeService.getPettyCash(),
   ]);
-  const failed = [invoices, receipts, expenses, creditNotes].find((r) => r.status === "rejected") as
+  if (creditNotes.status === "rejected") console.log("[funds] GET /credit-notes failed", errorMessage(creditNotes.reason, "unknown error"));
+  if (pettyCash.status === "rejected") console.log("[funds] GET /petty-cash failed", errorMessage(pettyCash.reason, "unknown error"));
+  const failed = [invoices, receipts, expenses, creditNotes, pettyCash].find((r) => r.status === "rejected") as
     | PromiseRejectedResult
     | undefined;
+  // The Finance screen shows no warning banner, so a failed list is only reported here.
+  if (failed) console.log("[finance] load failed", errorMessage(failed.reason, "Some finance data couldn't be loaded."));
   return {
     invoices: invoices.status === "fulfilled" ? invoices.value : prev.invoices,
     receipts: receipts.status === "fulfilled" ? receipts.value : prev.receipts,
     expenses: expenses.status === "fulfilled" ? expenses.value : prev.expenses,
     creditNotes: creditNotes.status === "fulfilled" ? creditNotes.value : prev.creditNotes,
+    pettyCash: pettyCash.status === "fulfilled" ? pettyCash.value : prev.pettyCash,
     error: failed ? errorMessage(failed.reason, "Some finance data couldn't be loaded.") : null,
   };
 });
@@ -107,6 +116,7 @@ const financeSlice = createSlice({
         state.receipts = payload.receipts;
         state.expenses = payload.expenses;
         state.creditNotes = payload.creditNotes;
+        state.pettyCash = payload.pettyCash;
         state.error = payload.error;
       })
       .addCase(fetchFinance.rejected, (state) => {

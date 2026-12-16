@@ -15,7 +15,7 @@
  *   once its packing list is saved. Each barcode can be downloaded as a label.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, CheckCircle2, ChevronLeft, Copy, Download, Plus, Save, X } from "lucide-react-native";
 import { errorMessage } from "@/api/client";
@@ -35,7 +35,6 @@ import { bookingService } from "@/services/bookingService";
 import { str } from "@/services/mappers";
 import { packageService, type BookingPackingList, type PackingLine } from "@/services/packageService";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { selectPackingByBooking } from "@/store/selectors";
 import { fetchBookings } from "@/store/slices/bookingsSlice";
 import { fetchContainers } from "@/store/slices/containersSlice";
 import { ensureMaster } from "@/store/ensure";
@@ -169,7 +168,6 @@ function BundleWorkspace({
   const products = useAppSelector((s) => s.masters.products.items);
   const fabrics = useAppSelector((s) => s.masters.fabrics.items);
   const units = useAppSelector((s) => s.masters.units.items);
-  const packing = useAppSelector(selectPackingByBooking);
   const lookup = useCustomerLookup();
 
   const [bookingId, setBookingId] = useState(initialId ?? "");
@@ -217,9 +215,9 @@ function BundleWorkspace({
         mode === "repack"
           ? b.repackingStatus === "Repacking Required" && (!b.actualBundle || b.id === bookingId)
           : b.repackingStatus === "Ready to Ship" &&
-            (b.id === bookingId || b.packageListStatus !== "Added" || (packing.get(b.id)?.bundleNos.size ?? 0) < needed(b))
+            (b.id === bookingId || (b.stuffStatus === "Pending" && b.packageListStatus !== "Added"))
       ),
-    [bookings, mode, bookingId, packing]
+    [bookings, mode, bookingId]
   );
   const bookingOptions = eligible.map((b) => ({ value: b.id, label: b.code, sublabel: `${b.sender.name} → ${b.receiver.name}` }));
 
@@ -250,8 +248,12 @@ function BundleWorkspace({
           lines: b.lines.map((l) => ({ product: l.productId, qty: String(l.quantity || ""), fabric: l.fabricId ?? "", unit: l.unitId ?? "", description: l.description ?? "" })),
         }));
 
+  // Which bundle's items were copied into which open bundle — its "Same items as" chip stays highlighted.
+  const [copied, setCopied] = useState<{ into: number; from: number } | null>(null);
+
   /** Fills the open bundle with another bundle's items and weights; everything stays editable. */
   const copyFrom = (source: DraftBundle) => {
+    if (draft) setCopied({ into: draft.bundleNo, from: source.bundleNo });
     setNotice(`Copied Bundle ${source.bundleNo}'s items — edit anything that's different, then save.`);
     setError(null);
     setDraft((d) => (d ? { ...d, netWeight: source.netWeight, grossWeight: source.grossWeight, lines: source.lines.map((l) => ({ ...l })) } : d));
@@ -347,6 +349,7 @@ function BundleWorkspace({
       return;
     }
 
+    Keyboard.dismiss();
     setSaving(true);
     try {
       const count = draft.lines.length;
@@ -396,6 +399,7 @@ function BundleWorkspace({
       scrollToSection("repackedBy");
       return setError(who);
     }
+    Keyboard.dismiss();
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -519,6 +523,8 @@ function BundleWorkspace({
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView showsVerticalScrollIndicator={false} ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {/* Nothing on the page can be edited while a save is in flight (it still scrolls). */}
+          <View pointerEvents={saving ? "none" : "auto"}>
           {/* Opened from a booking, the workspace works on that booking only. */}
           {initialId ? (
             <TextField
@@ -539,7 +545,7 @@ function BundleWorkspace({
           {booking && (
             <>
               <TextField label="Sender" value={[booking.sender.name, lookup.senderPlace(booking)].filter(Boolean).join(" · ") || "—"} editable={false} />
-              <TextField label="Receiver" value={[booking.receiver.name, lookup.receiverPlace(booking)].filter(Boolean).join(" · ") || "—"} editable={false} />
+              <TextField label="Receiver" value={booking.receiver.name || "—"} editable={false} />
             </>
           )}
 
@@ -648,6 +654,7 @@ function BundleWorkspace({
                   unitOptions={unitOptions}
                   copySources={copySources.filter((b) => b.bundleNo !== draft.bundleNo && b.lines.some(hasData))}
                   onCopy={copyFrom}
+                  copiedFrom={copied?.into === draft.bundleNo ? copied.from : null}
                   errors={draftErrors}
                   onWeight={(key, v) => setDraft((d) => (d ? { ...d, [key]: decimal(v) } : d))}
                   onLine={updateLine}
@@ -707,6 +714,7 @@ function BundleWorkspace({
               )}
             </>
           )}
+          </View>
         </ScrollView>
 
         {mode === "repack" && booking && (
@@ -819,6 +827,7 @@ function DraftEditor({
   unitOptions,
   copySources,
   onCopy,
+  copiedFrom,
   onWeight,
   onLine,
   onAddLine,
@@ -837,6 +846,8 @@ function DraftEditor({
   unitOptions: SelectOption[];
   copySources: DraftBundle[];
   onCopy: (source: DraftBundle) => void;
+  /** The bundle whose items were copied into this one (its chip is highlighted). */
+  copiedFrom: number | null;
   onWeight: (key: "netWeight" | "grossWeight", value: string) => void;
   onLine: (i: number, patch: Partial<Line>) => void;
   onAddLine: () => void;
@@ -860,7 +871,7 @@ function DraftEditor({
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {copySources.map((b) => (
-              <Chip key={b.bundleNo} label={`Bundle ${b.bundleNo}`} active={false} onPress={() => onCopy(b)} />
+              <Chip key={b.bundleNo} label={`Bundle ${b.bundleNo}`} active={copiedFrom === b.bundleNo} onPress={() => onCopy(b)} />
             ))}
           </ScrollView>
         </View>

@@ -49,6 +49,14 @@ export const fetchMasterItem = createAppAsyncThunk(
   }
 );
 
+/** Sets a pickup assign's payment status ("Unpaid" / "Paid") — `PATCH /pickup-assigns/:id/payment-status`. */
+async function setPickupPaymentStatus(id: string, paymentStatus: string): Promise<void> {
+  const body = { paymentStatus };
+  console.log("[pickup assign] PATCH payment-status", id, JSON.stringify(body));
+  const { status, data } = await api.patch(API_ENDPOINTS.PICKUP_ASSIGNS.PAYMENT_STATUS(id), body);
+  console.log("[pickup assign] payment-status saved", status, JSON.stringify(data));
+}
+
 /** Create (no `id`) or update a record from form values, then re-read the list so refs come back populated. */
 export const saveMaster = createAppAsyncThunk(
   "masters/save",
@@ -56,9 +64,37 @@ export const saveMaster = createAppAsyncThunk(
     const def = MASTERS[args.key];
     try {
       const doc = args.id ? getState().masters[args.key].items.find((d) => d._id === args.id) : undefined;
-      const payload = formValuesToPayload(def, args.values, { isEdit: Boolean(args.id), initial: docToFormValues(def, doc), doc });
+      const initial = docToFormValues(def, doc);
+      const payload = formValuesToPayload(def, args.values, { isEdit: Boolean(args.id), initial, doc });
+      const isPickup = args.key === "pickupAssigns";
       if (args.id) {
+        // Pickup assigns: a changed payment status goes through its own endpoint, not the general update.
+        const nextPayment = isPickup && typeof payload.paymentStatus === "string" && payload.paymentStatus !== initial.paymentStatus ? payload.paymentStatus : null;
+        if (isPickup) delete payload.paymentStatus;
         await masterService.update(def, args.id, payload);
+        if (nextPayment) await setPickupPaymentStatus(args.id, nextPayment);
+      } else if (isPickup) {
+        // Create without the payment status, then set it only through the payment-status endpoint,
+        // using the _id from the create response (`{ success, message, pickupAssign: { _id, ... } }`).
+        Object.assign(payload, statusPayload(def, true));
+        const paymentStatus = String(payload.paymentStatus || "Unpaid");
+        delete payload.paymentStatus;
+        console.log("[create pickup] form values", JSON.stringify(args.values, null, 2));
+        console.log("[create pickup] POST /pickup-assigns", JSON.stringify(payload, null, 2));
+        try {
+          const created = await masterService.create(def, payload);
+          console.log("[create pickup] created", JSON.stringify(created, null, 2));
+          const id = created?._id ? String(created._id) : "";
+          console.log("[create pickup] id from create response", id || "missing");
+          if (!id) throw new Error("The pickup assign was created, but its payment status couldn't be set (no _id in the response).");
+          await setPickupPaymentStatus(id, paymentStatus);
+          const fresh = await masterService.list(def);
+          console.log("[create pickup] done, list has", fresh.length, "pickup assigns");
+          return { key: args.key, items: fresh };
+        } catch (e) {
+          console.log("[create pickup] failed", errorMessage(e, "unknown error"));
+          throw e;
+        }
       } else {
         if (def.hasStatus) Object.assign(payload, statusPayload(def, true));
         if (def.autoCode) {

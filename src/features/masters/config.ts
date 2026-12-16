@@ -673,7 +673,7 @@ export const MASTER_GRID: MasterKey[] = [
   "team",
   "customers",
   "stores",
-  "countries",
+  // Country isn't offered as a module: countries are only read (GET) to fill the Country pickers.
   "deliveryPartners",
   "pickupPartners",
   "pricing",

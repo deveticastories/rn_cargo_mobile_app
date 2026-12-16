@@ -70,7 +70,7 @@ export function useStuffedData() {
       const senderInfo = b ? lookup.map.get(b.sender.id) : undefined;
       const receiverInfo = b ? lookup.map.get(b.receiver.id) : undefined;
       const receiverLocation = b?.receiver.location || receiverInfo?.location || "";
-      const receiverCountry = b?.receiver.country || receiverInfo?.country || "";
+      const receiverCountry = b ? lookup.receiverCountry(b) : "";
       const price = pricing.find((p) => str(p.to) === receiverLocation || str(p.to) === receiverCountry);
       return {
         id,

@@ -7,7 +7,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { ChevronLeft } from "lucide-react-native";
-import { Button } from "@/components/Button";
 import { Card, IconButton, SectionTitle } from "@/components/primitives";
 import { EmptyView, LoadingView, NavHeader, Screen } from "@/components/Screen";
 import { Txt } from "@/components/Txt";
@@ -50,15 +49,24 @@ export function BundleDetailScreen({ navigation, route }: RootScreenProps<"Bundl
 
   /** Reads the booking by its booking ID, then this bundle from its packing list. */
   const load = useCallback(async () => {
+    console.log("[bundle details] scanned", JSON.stringify({ bookingCode, bundleNo, mark, raw }));
     try {
       const found = await bookingService.getByCode(bookingCode, loaded);
+      console.log("[bundle details] booking", found ? JSON.stringify(found, null, 2) : `not found for ${bookingCode}`);
       setBooking(found);
       setNotFound(!found);
       if (found && bundleNo != null) {
-        const list = await packageService.getByBooking(found.id).catch(() => null);
-        setBundle(list?.bundles.find((x) => x.bundleNo === bundleNo) ?? null);
+        const list = await packageService.getByBooking(found.id).catch((e) => {
+          console.log("[bundle details] packing list failed", e instanceof Error ? e.message : e);
+          return null;
+        });
+        console.log("[bundle details] packing list", JSON.stringify(list, null, 2));
+        const match = list?.bundles.find((x) => x.bundleNo === bundleNo) ?? null;
+        console.log("[bundle details] bundle", match ? JSON.stringify(match, null, 2) : `bundle ${bundleNo} not in packing list`);
+        setBundle(match);
       }
-    } catch {
+    } catch (e) {
+      console.log("[bundle details] booking lookup failed", e instanceof Error ? e.message : e);
       setNotFound(true);
     } finally {
       setLoading(false);
@@ -166,13 +174,6 @@ export function BundleDetailScreen({ navigation, route }: RootScreenProps<"Bundl
                 </Card>
               </>
             )}
-
-            <Button
-              title="Open full booking"
-              variant="secondary"
-              style={{ marginTop: 18 }}
-              onPress={() => navigation.navigate("BookingDetail", { id: booking.id })}
-            />
           </>
         ) : raw && notFound ? (
           <>

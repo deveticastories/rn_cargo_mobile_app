@@ -5,6 +5,7 @@
 import React from "react";
 import { Text } from "react-native";
 import { createSelector } from "@reduxjs/toolkit";
+import { isObjectId } from "@/services/mappers";
 import type { RootState } from "@/store";
 import { useAppSelector } from "@/store/hooks";
 import { canonicalPlace } from "@/utils/pricing";
@@ -52,6 +53,8 @@ const selectPlaceColors = createSelector(
   (countries, customers, stores, pricing, bookings) => {
     const names = new Set<string>();
     const add = (v: unknown) => {
+      // Ids (unpopulated country refs) aren't places: they'd shift every colour.
+      if (isObjectId(str(v))) return;
       const k = keyOf(str(v));
       if (k && !FIXED[k]) names.add(k);
     };

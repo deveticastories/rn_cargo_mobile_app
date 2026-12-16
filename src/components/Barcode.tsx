@@ -1,4 +1,4 @@
-/** A bundle's PDF417 barcode (holding its details), with its ID printed underneath. */
+/** A bundle's Code 128 barcode (holding its ID), with the ID printed underneath. */
 import React, { useMemo } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { SvgXml } from "react-native-svg";
@@ -13,7 +13,7 @@ export function Barcode({
 }: {
   /** The bundle ID, printed under the barcode. */
   value: string;
-  /** What the barcode holds (`bundleBarcodeText`); just the ID when absent. */
+  /** Unused: the barcode holds the bundle ID (`value`) only. */
   data?: string;
   showValue?: boolean;
   style?: StyleProp<ViewStyle>;

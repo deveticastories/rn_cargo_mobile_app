@@ -4,7 +4,8 @@ import { Linking } from "react-native";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { roleName } from "@/services/authService";
 import { isSalesRole, isTeleRole } from "@/store/slices/authSlice";
-import { nameOf, str } from "@/services/mappers";
+import { countryNameFrom } from "@/hooks/useCustomerLookup";
+import { str } from "@/services/mappers";
 import type { FollowUp, Lead } from "@/services/crmService";
 import { useAppSelector } from "@/store/hooks";
 import type { Tone } from "@/theme/palette";
@@ -65,6 +66,7 @@ export const INACTIVE_DAYS = 60;
 export function useInactiveCustomers(): InactiveCustomer[] {
   const customers = useAppSelector((s) => s.masters.customers.items);
   const bookings = useAppSelector((s) => s.bookings.items);
+  const countries = useAppSelector((s) => s.masters.countries.items);
   return useMemo(() => {
     const seen = new Map<string, { last: string; jobs: number }>();
     for (const b of bookings) {
@@ -81,10 +83,10 @@ export function useInactiveCustomers(): InactiveCustomer[] {
       if (!e || c.status === false) continue;
       const days = -(daysFromToday(e.last) ?? 0);
       if (days < INACTIVE_DAYS) continue;
-      out.push({ id: str(c._id), name: str(c.name) || "—", country: nameOf(c.country), phone: str(c.whatsapp || c.alternativeNo), last: e.last, days, jobs: e.jobs });
+      out.push({ id: str(c._id), name: str(c.name) || "—", country: countryNameFrom(countries, c.country), phone: str(c.whatsapp || c.alternativeNo), last: e.last, days, jobs: e.jobs });
     }
     return out.sort((a, b) => b.days - a.days);
-  }, [customers, bookings]);
+  }, [customers, bookings, countries]);
 }
 
 export const isHot = (l: Lead) => l.priority === "High" && l.position !== "Conversion Call";

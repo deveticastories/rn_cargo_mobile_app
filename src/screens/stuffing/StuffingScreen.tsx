@@ -21,6 +21,8 @@ import { EmptyView, LargeHeader, LoadingView, Notice, Screen } from "@/component
 import { SelectField } from "@/components/SelectSheet";
 import { Txt } from "@/components/Txt";
 import { useRefresh } from "@/hooks/useBootstrapData";
+import { errorMessage } from "@/api/client";
+import { bookingService } from "@/services/bookingService";
 import { packageService, type PackingLine } from "@/services/packageService";
 import { str } from "@/services/mappers";
 import { ensureMaster } from "@/store/ensure";
@@ -115,6 +117,39 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
       (sheet) => ({ sheet, failure: null }),
       (e: unknown) => ({ sheet: null, failure: e instanceof Error ? e : new Error("Couldn't read the packing lists.") })
     );
+    // Save the bundle marks the selected bookings get before moving them: the same marks as the Excel
+    // (read from each booking's packing list on the server), else the ranges shown on the rows.
+    const marks =
+      built.sheet?.marks ??
+      list.flatMap((b) => {
+        const range = markRanges.get(b.id);
+        return range ? [{ bookingId: b.id, bundleMark: Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i) }] : [];
+      });
+    const markOf = (id: string) => {
+      const m = marks.find((x) => x.bookingId === id)?.bundleMark;
+      return m?.length ? { from: m[0], to: m[m.length - 1] } : null;
+    };
+    console.log(
+      "[go to stuffing] bookings",
+      JSON.stringify(
+        list.map((b) => ({ id: b.id, code: b.code, bundles: bundlesOf(b), markRange: markOf(b.id) })),
+        null,
+        2
+      )
+    );
+    console.log("[go to stuffing] bundle-mark source", built.sheet ? "packing lists (same as Excel)" : "row ranges (packing lists failed)");
+    console.log("[go to stuffing] bundle-mark payload", JSON.stringify(marks, null, 2));
+    const missing = list.filter((b) => !markOf(b.id)).map((b) => b.code);
+    if (missing.length) console.log("[go to stuffing] no bundle-mark range for", missing.join(", "));
+    if (marks.length) {
+      try {
+        await bookingService.updateBundleMarks(marks);
+      } catch (e) {
+        console.log("[go to stuffing] bundle-mark save failed", e instanceof Error ? e.message : e);
+        setMoving(false);
+        return setActionError(errorMessage(e, "Couldn't save the bundle marks."));
+      }
+    }
     const result = await dispatch(sendManyToStuffing(list.map((b) => b.id)));
     if (sendManyToStuffing.rejected.match(result)) {
       setMoving(false);
@@ -163,11 +198,21 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     });
   };
 
+  /**
+   * A booking's bundle numbers, sorted: those on its packing list, or — when none are loaded (a booking the
+   * server marks packed, e.g. after repacking) — 1…N from its bundle count, so it still gets bundle marks.
+   */
+  const bundleNosOf = (b: Booking) => {
+    const nos = [...(packing.get(b.id)?.bundleNos ?? [])].sort((x, y) => x - y);
+    if (nos.length) return nos;
+    return Array.from({ length: Math.max(0, b.actualBundle || b.bundleCount || 0) }, (_, i) => i + 1);
+  };
+
   /** The bundle mark (serial no) of one bundle — or the range of a whole booking — counting through `list` in order. */
   const bundleMark = (list: Booking[], bookingId: string, bundleNo: number | null) => {
     let next = 1;
     for (const b of list) {
-      const nos = [...(packing.get(b.id)?.bundleNos ?? [])].sort((x, y) => x - y);
+      const nos = bundleNosOf(b);
       if (b.id === bookingId) {
         if (bundleNo == null) return nos.length ? { from: next, to: next + nos.length - 1 } : null;
         const i = nos.indexOf(bundleNo);
@@ -202,12 +247,13 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     const ranges = new Map<string, { from: number; to: number }>();
     let next = 1;
     for (const b of readyScope) {
-      const count = packing.get(b.id)?.bundleNos.size ?? 0;
+      const count = bundleNosOf(b).length;
       if (count === 0) continue;
       ranges.set(b.id, { from: next, to: next + count - 1 });
       next += count;
     }
     return ranges;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bundleNosOf only reads `packing`
   }, [readyScope, packing]);
 
   /**
@@ -245,7 +291,12 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
       });
     });
     const round = (v: number) => Math.round(v * 100) / 100;
+    // The bundle marks each booking got on this sheet (same numbering), for saving to the server.
+    const marks = list
+      .map((b) => ({ bookingId: b.id, bundleMark: bundles.flatMap((x, n) => (x.booking.id === b.id ? [n + 1] : [])) }))
+      .filter((m) => m.bundleMark.length > 0);
     return {
+      marks,
       bundleCount: bundles.length,
       head: ["Bundle Mark", "Booking ID", "Barcode", "Product Name", "Quantity", "Unit", "Fabric", "N.Wt (kg)", "Gr.Wt (kg)"],
       rows,
@@ -289,18 +340,20 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
 
   const loading = (status === "loading" || bookingsStatus === "loading") && source.length === 0;
   const submitting = stuffingStatus === "loading";
+  // While "Go to stuffing" / "Submit stuffing" runs, nothing on the page can be changed.
+  const busy = moving || submitting;
 
   return (
     <Screen>
       <LargeHeader title="Stuffing" />
-      <View>
+      <View pointerEvents={busy ? "none" : "auto"}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           <Chip label={TAB_LABEL.ready} count={ready.length} active={tab === "ready"} onPress={() => switchTab("ready")} />
           <Chip label={TAB_LABEL.stuffing} count={awaiting.length} active={tab === "stuffing"} onPress={() => switchTab("stuffing")} />
           <Chip label={TAB_LABEL.stuffed} count={stuffings.length} active={tab === "stuffed"} onPress={() => switchTab("stuffed")} />
         </ScrollView>
       </View>
-      <View style={{ paddingHorizontal: 20, marginBottom: 8, flexDirection: "row", gap: 10 }}>
+      <View pointerEvents={busy ? "none" : "auto"} style={{ paddingHorizontal: 20, marginBottom: 8, flexDirection: "row", gap: 10, opacity: busy ? 0.6 : 1 }}>
         <View style={[styles.search, { flex: 1 }, { backgroundColor: t.surface, borderColor: t.border }]}>
           <Search size={17} color={t.textMuted} />
           <TextInput
@@ -343,7 +396,7 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
           ListHeaderComponent={
-            <>
+            <View pointerEvents={busy ? "none" : "auto"}>
               {error && <Notice message={error} onRetry={() => dispatch(fetchContainers())} />}
               {actionError && <Notice message={actionError} tone="danger" />}
               {readyLocked && (
@@ -406,7 +459,7 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
                   </View>
                 </View>
               )}
-            </>
+            </View>
           }
           ListEmptyComponent={
             query ? (
@@ -423,10 +476,9 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
               checked={picked.includes(item.id)}
               // Stuffing has no selection: the whole list is stuffed together.
               onToggle={tab === "ready" ? () => toggle(item.id) : undefined}
-              onOpen={() => navigation.navigate("BookingDetail", { id: item.id })}
               marks={tab === "ready" ? packing.get(item.id)?.barcodes : undefined}
               markRange={tab === "ready" ? markRanges.get(item.id) : undefined}
-              disabled={submitting || readyLocked}
+              disabled={busy || readyLocked}
             />
           )}
         />
@@ -472,21 +524,19 @@ function Checkbox({ checked }: { checked: boolean }) {
   );
 }
 
-/** Booking row with a checkbox: tap to select, long-press to open the booking. */
+/** Booking row, with a checkbox when selectable (tap to select). Rows don't open the booking. */
 function SelectableBooking({
   booking: b,
   checked,
   onToggle,
-  onOpen,
   marks,
   markRange,
   disabled,
 }: {
   booking: Booking;
   checked: boolean;
-  /** Tick / untick; without it the row has no checkbox and a tap opens the booking. */
+  /** Tick / untick; without it the row has no checkbox and isn't tappable. */
   onToggle?: () => void;
-  onOpen: () => void;
   marks?: string[];
   /** Bundle marks (serial nos) this booking gets while selected. */
   markRange?: { from: number; to: number };
@@ -496,12 +546,10 @@ function SelectableBooking({
   const n = bundlesOf(b);
   return (
     <Pressable
-      onPress={onToggle ?? onOpen}
-      onLongPress={onOpen}
-      disabled={disabled}
-      accessibilityRole={onToggle ? "checkbox" : "button"}
+      onPress={onToggle}
+      disabled={disabled || !onToggle}
+      accessibilityRole={onToggle ? "checkbox" : undefined}
       accessibilityState={onToggle ? { checked } : undefined}
-      accessibilityHint={onToggle ? "Long-press to open the booking" : "Opens the booking"}
       style={({ pressed }) => [
         styles.row,
         { backgroundColor: t.surface, borderColor: checked ? t.primary : t.border, opacity: disabled ? 0.55 : pressed ? 0.85 : 1 },

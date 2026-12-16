@@ -58,7 +58,17 @@ export function CrmLeadFormScreen({ navigation, route }: RootScreenProps<"CrmLea
 
   useEffect(() => {
     dispatch(ensureMaster("team"));
+    dispatch(ensureMaster("countries"));
   }, [dispatch]);
+
+  // Countries from the countries API (saved by name), plus the lead's own if it's no longer in the list.
+  const countriesState = useAppSelector((s) => s.masters.countries);
+  const countries = useMemo(() => {
+    const names = countriesState.items.map((c) => String(c.name ?? "").trim()).filter(Boolean);
+    const list = [...new Set(names)].sort((a, b) => a.localeCompare(b)).map((n) => ({ value: n, label: n }));
+    if (form.country && !list.some((o) => o.value === form.country)) list.unshift({ value: form.country, label: form.country });
+    return list;
+  }, [countriesState.items, form.country]);
 
   // Salesmen: the team's salesmen, plus whoever logged this lead if they're no longer one.
   const salesmen = useMemo(() => {
@@ -103,7 +113,15 @@ export function CrmLeadFormScreen({ navigation, route }: RootScreenProps<"CrmLea
 
           <Step n={1} title="Customer details">
             <TextField label="Lead name *" placeholder="Company / contact" value={form.name} onChangeText={set("name")} />
-            <TextField label="Country *" placeholder="e.g. UAE" value={form.country} onChangeText={set("country")} />
+            <SelectField
+              label="Country *"
+              placeholder="Choose the country"
+              value={form.country}
+              onChange={set("country")}
+              options={countries}
+              loading={countriesState.status === "loading" && countries.length === 0}
+              emptyText="No countries found. Add them on the web console."
+            />
             <TextField label="Location *" placeholder="City / area" value={form.location} onChangeText={set("location")} />
             <SelectField
               label="Business category"

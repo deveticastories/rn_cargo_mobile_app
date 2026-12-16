@@ -2,7 +2,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChartColumn, ChevronLeft, FileText, Receipt, Wallet, X } from "lucide-react-native";
+import { ChartColumn, ChevronLeft, FileText, Receipt, Truck, Wallet, X } from "lucide-react-native";
+import { errorMessage } from "@/api/client";
+import { financeService, type PickupPayment } from "@/services/financeService";
 import { Button } from "@/components/Button";
 import { TextField } from "@/components/TextField";
 import { Badge, Card, IconButton, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
@@ -25,11 +27,15 @@ type Tab = "invoices" | "receipts" | "funds";
 const TABS = ["funds", "invoices", "receipts"] as const;
 const TAB_LABELS = { invoices: "Invoices", receipts: "Receipts", funds: "Funds" } as const;
 const PAGE = 8;
+/** The Funds tab's two lists. */
+type FundView = "funds" | "pickups";
+const FUND_VIEWS = ["funds", "pickups"] as const;
+const FUND_VIEW_LABELS = { funds: "Funds", pickups: "Pickup payments" } as const;
 
 export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">) {
   const t = useTheme();
   const dispatch = useAppDispatch();
-  const { invoices, receipts, creditNotes, expenses, error } = useAppSelector((s) => s.finance);
+  const { invoices, receipts, creditNotes, expenses, pettyCash: pettyCashTotals } = useAppSelector((s) => s.finance);
   const bookings = useAppSelector((s) => s.bookings.items);
   const receivedByInvoice = useAppSelector(selectReceivedByInvoice);
   const pettyCash = useAppSelector(selectPettyCash);
@@ -44,7 +50,30 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
   // The fund sheet: closed, adding a new fund, or editing this entry.
   const [fundOpen, setFundOpen] = useState<false | "new" | CreditNoteEntry>(false);
 
-  const load = useCallback(() => Promise.all([dispatch(fetchFinance()), dispatch(fetchBookings())]), [dispatch]);
+  // Pickup payments paid from petty cash (`GET /petty-cash/pickup-payments`): null until loaded or when it fails.
+  const [pickupPayments, setPickupPayments] = useState<PickupPayment[] | null>(null);
+  const [showAllPickups, setShowAllPickups] = useState(false);
+  // Funds tab: which list is shown.
+  const [fundsView, setFundsView] = useState<FundView>("funds");
+  const loadPickupPayments = useCallback(
+    () =>
+      financeService
+        .getPickupPayments()
+        .then((r) => setPickupPayments(r.entries))
+        .catch((e: unknown) => {
+          console.log("[finance] GET /petty-cash/pickup-payments failed", errorMessage(e, "unknown error"));
+          setPickupPayments((prev) => prev ?? []);
+        }),
+    []
+  );
+  useEffect(() => {
+    loadPickupPayments();
+  }, [loadPickupPayments]);
+
+  const load = useCallback(
+    () => Promise.all([dispatch(fetchFinance()), dispatch(fetchBookings()), loadPickupPayments()]),
+    [dispatch, loadPickupPayments]
+  );
   const { refreshing, onRefresh } = useRefresh(load);
 
   const inScope = useCallback((date?: string) => !monthOnly || isSameMonth(date), [monthOnly]);
@@ -73,6 +102,10 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
   const balancePending = receiptRows.reduce((s, r) => s + r.balanceAmount, 0);
   const fundRows = useMemo(() => creditNotes.filter((n) => inScope(n.date)).sort((a, b) => (b.date > a.date ? 1 : -1)), [creditNotes, inScope]);
   const fundsAdded = fundRows.reduce((s, n) => s + n.amount, 0);
+  const pickupRows = useMemo(
+    () => (pickupPayments ?? []).filter((p) => inScope(p.date)).sort((a, b) => (b.date > a.date ? 1 : -1)),
+    [pickupPayments, inScope]
+  );
   const spent = expenses.filter((e) => inScope(e.date)).reduce((s, e) => s + e.amount, 0);
 
   const summary = {
@@ -144,12 +177,26 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
           }}
         />
 
-        {error && (
-          <View style={{ marginTop: 14 }}>
-            <Notice message={error} onRetry={() => dispatch(fetchFinance())} />
+        {tab === "funds" && pettyCashTotals ? (
+          // Petty cash totals from cargo-backend (GET /petty-cash), one card each.
+          <View style={styles.cashGrid}>
+            {[
+              { label: "Balance Amount", value: pettyCashTotals.balance, tone: pettyCashTotals.balance < 0 ? t.tones.danger.fg : t.tones.success.fg },
+              { label: "Total Fund", value: pettyCashTotals.cashInHand, tone: t.text },
+              { label: "Daily expense", value: pettyCashTotals.dailyExpense, tone: t.text },
+              { label: "Pickup payments", value: pettyCashTotals.pickupPayments, tone: t.text },
+            ].map((c) => (
+              <Card key={c.label} style={styles.cashCard}>
+                <Txt size={12.5} muted numberOfLines={1}>
+                  {c.label}
+                </Txt>
+                <Txt size={20} weight="bold" color={c.tone} style={{ marginTop: 6 }} numberOfLines={1} adjustsFontSizeToFit>
+                  {money(c.value)}
+                </Txt>
+              </Card>
+            ))}
           </View>
-        )}
-
+        ) : (
         <Card style={{ marginTop: 14 }}>
           <Txt size={13} muted>
             {summary.title}
@@ -181,9 +228,20 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
             ))}
           </View>
         </Card>
+        )}
 
         {tab === "funds" ? (
-          <SectionTitle title="Funds" action="+ Add fund" onAction={() => setFundOpen("new")} />
+          <>
+            {/* Funds tab: choose which list to show — fund entries or pickup payments. */}
+            <View style={{ marginTop: 18 }}>
+              <Segmented options={FUND_VIEWS} value={fundsView} labels={FUND_VIEW_LABELS} onChange={setFundsView} />
+            </View>
+            {fundsView === "funds" ? (
+              <SectionTitle title="Funds" action="+ Add fund" onAction={() => setFundOpen("new")} />
+            ) : (
+              <SectionTitle title="Pickup payments" />
+            )}
+          </>
         ) : (
           <SectionTitle
             title={TAB_LABELS[tab]}
@@ -192,6 +250,7 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
           />
         )}
 
+        {!(tab === "funds" && fundsView === "pickups") && (
         <Card padded={false}>
           {listLength === 0 && <EmptyView title={`No ${TAB_LABELS[tab].toLowerCase()} ${scopeLabel}`} message={monthOnly ? "Tap the chart button to see all-time." : undefined} />}
 
@@ -236,12 +295,45 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
               </Pressable>
             ))}
         </Card>
-        {tab === "funds" && fundRows.length > PAGE && (
+        )}
+        {tab === "funds" && fundsView === "funds" && fundRows.length > PAGE && (
           <Pressable onPress={() => setShowAll((s) => !s)} style={{ alignSelf: "center", padding: 12 }}>
             <Txt size={13} weight="semibold" color={t.primary}>
               {showAll ? "Show less" : `See all ${fundRows.length}`}
             </Txt>
           </Pressable>
+        )}
+
+        {tab === "funds" && fundsView === "pickups" && (
+          <>
+            <Card padded={false}>
+              {pickupRows.length === 0 ? (
+                <EmptyView
+                  title={pickupPayments === null ? "Loading pickup payments…" : `No pickup payments ${scopeLabel}`}
+                  message={pickupPayments !== null && monthOnly ? "Tap the chart button to see all-time." : undefined}
+                />
+              ) : (
+                pickupRows.slice(0, showAllPickups ? undefined : PAGE).map((p, i, arr) => (
+                  <FinanceRow
+                    key={p.id || `${p.lrNo}-${i}`}
+                    last={i === arr.length - 1}
+                    icon={<IconTile icon={Truck} tone="info" size={40} />}
+                    title={p.transport || "Transport"}
+                    subtitle={[p.lrNo ? `LR ${p.lrNo}` : "", p.date ? shortDate(p.date) : ""].filter(Boolean).join(" · ")}
+                    amount={`−${money(p.amount)}`}
+                    badge={null}
+                  />
+                ))
+              )}
+            </Card>
+            {pickupRows.length > PAGE && (
+              <Pressable onPress={() => setShowAllPickups((s) => !s)} style={{ alignSelf: "center", padding: 12 }}>
+                <Txt size={13} weight="semibold" color={t.primary}>
+                  {showAllPickups ? "Show less" : `See all ${pickupRows.length}`}
+                </Txt>
+              </Pressable>
+            )}
+          </>
         )}
       </ScrollView>
 
@@ -377,6 +469,8 @@ const styles = StyleSheet.create({
   between: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8 },
   tiles: { flexDirection: "row", gap: 10, marginTop: 14 },
   tile: { flex: 1, padding: 12, borderRadius: 12 },
+  cashGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 14 },
+  cashCard: { width: "48%", flexGrow: 1, marginBottom: 0 },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 12, paddingHorizontal: 14 },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
 });
