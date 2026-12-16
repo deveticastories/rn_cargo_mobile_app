@@ -146,7 +146,7 @@ export interface PettyCashSummary {
 }
 
 /** Who a petty-cash fund is given to (the web console's two choices). */
-export const FUND_ASSIGNEES = ["Our Pickup Boy", "Other"] as const;
+export const FUND_ASSIGNEES = ["Our Pickup Boy", "Salesman", "Other"] as const;
 export type FundAssignee = (typeof FUND_ASSIGNEES)[number];
 
 export interface CreditNoteEntry {

@@ -1,4 +1,4 @@
-/** Profile (last tab for Pickup, Salesman and Tele Caller logins) — who's signed in, Wallet and Expenses tiles (Pickup only), appearance and log out. */
+/** Profile (last tab for Pickup, Salesman and Tele Caller logins) — who's signed in, Wallet and Expenses tiles (Pickup and Salesman), appearance and log out. */
 import React, { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -26,7 +26,7 @@ export function ProfileScreen() {
   const version = Constants.expoConfig?.version ?? "1.0.1";
   const [logoutOpen, setLogoutOpen] = useState(false);
   const navigation = useNavigation();
-  // Wallet and Expenses are pickup money; CRM roles don't handle any.
+  // Wallet and Expenses: pickup money, and a salesman's field expenses. Tele callers handle none.
   const crmMode = useAppSelector(selectCrmMode);
 
   return (
@@ -54,7 +54,7 @@ export function ProfileScreen() {
         </Card>
 
         {/* Same tile grid as the More screen's Masters: Wallet and Expenses each open their own screen. */}
-        {!crmMode && (
+        {crmMode !== "tele" && (
           <>
             <SectionTitle title="Masters" />
             <View style={styles.grid}>

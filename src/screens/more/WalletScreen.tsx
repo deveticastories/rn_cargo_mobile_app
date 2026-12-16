@@ -1,6 +1,5 @@
-/** Pickup role's Wallet (Profile → Wallet): funds credited, what paid pickups used, and that history. */
+/** Wallet (Profile → Wallet): funds credited and what was used — paid pickups for the Pickup role, daily expenses for a Salesman. */
 import React, { useCallback, useEffect, useState } from "react";
-import { errorMessage } from "@/api/client";
 import { financeService, type PickupPayment } from "@/services/financeService";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { ChevronLeft } from "lucide-react-native";
@@ -10,7 +9,8 @@ import { Screen } from "@/components/Screen";
 import { Txt } from "@/components/Txt";
 import { useRefresh } from "@/hooks/useBootstrapData";
 import type { RootScreenProps } from "@/navigation/types";
-import { useAppDispatch } from "@/store/hooks";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { selectCrmMode } from "@/store/slices/authSlice";
 import { fetchFinance } from "@/store/slices/financeSlice";
 import { fetchMaster } from "@/store/slices/mastersSlice";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -18,6 +18,7 @@ import { useTheme } from "@/theme/ThemeProvider";
 export function WalletScreen({ navigation }: RootScreenProps<"Wallet">) {
   const t = useTheme();
   const dispatch = useAppDispatch();
+  const sales = useAppSelector(selectCrmMode) === "sales";
   // Pickup payments from `GET /petty-cash/pickup-payments` (null until loaded, or when it fails).
   const [payments, setPayments] = useState<{ total: number | null; entries: PickupPayment[] } | null>(null);
   const loadPayments = useCallback(
@@ -25,20 +26,21 @@ export function WalletScreen({ navigation }: RootScreenProps<"Wallet">) {
       financeService
         .getPickupPayments()
         .then(setPayments)
-        .catch((e: unknown) => {
-          console.log("[wallet] GET /petty-cash/pickup-payments failed", errorMessage(e, "unknown error"));
-          setPayments(null);
-        }),
+        .catch(() => setPayments(null)),
     [setPayments]
   );
   useEffect(() => {
-    loadPayments();
-  }, [loadPayments]);
+    if (sales) dispatch(fetchFinance());
+    else loadPayments();
+  }, [sales, dispatch, loadPayments]);
 
   // Pull to refresh re-reads what the wallet is worked out from: funds and pickup payments.
   const load = useCallback(
-    () => Promise.all([dispatch(fetchFinance()), dispatch(fetchMaster("pickupAssigns")), loadPayments()]),
-    [dispatch, loadPayments]
+    () =>
+      sales
+        ? dispatch(fetchFinance())
+        : Promise.all([dispatch(fetchFinance()), dispatch(fetchMaster("pickupAssigns")), loadPayments()]),
+    [sales, dispatch, loadPayments]
   );
   const { refreshing, onRefresh } = useRefresh(load);
 
@@ -55,7 +57,7 @@ export function WalletScreen({ navigation }: RootScreenProps<"Wallet">) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
       >
-        <PickupWallet payments={payments} />
+        <PickupWallet payments={payments} sales={sales} />
       </ScrollView>
     </Screen>
   );

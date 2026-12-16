@@ -12,7 +12,7 @@
 import { api } from "@/api/client";
 import { API_ENDPOINTS } from "@/api/endpoints";
 import type { BackendDoc } from "@/types";
-import { nameOf, num, refId, str } from "./mappers";
+import { isObjectId, nameOf, num, refId, str } from "./mappers";
 
 export const SHIPMENTS = ["AIR", "SEA"] as const;
 export const POSITIONS = ["Fresh Call", "Follow Up", "Decision Call", "Conversion Call", "Revisit"] as const;
@@ -32,7 +32,10 @@ export interface Lead {
   salesmanId: string;
   salesmanName: string;
   name: string;
+  /** Country name, for showing. */
   country: string;
+  /** The country's _id (countries master): what's sent on save. "" for leads saved by name. */
+  countryId: string;
   location: string;
   category: string;
   contactPerson: string;
@@ -119,7 +122,9 @@ export function toLead(d: BackendDoc): Lead {
     salesmanId: refId(salesman),
     salesmanName: nameOf(salesman) || str(pick(d, "salesmanName")),
     name: str(pick(d, "leadName", "name", "companyName", "company")),
+    // The country may come populated ({ _id, name }), as a bare id (named on load, see fetchCrm) or as an older name.
     country: nameOf(pick(d, "country")),
+    countryId: isObjectId(refId(pick(d, "country"))) ? refId(pick(d, "country")) : "",
     location: str(pick(d, "location", "city")),
     category: str(pick(d, "businessCategory", "category")),
     contactPerson: str(pick(d, "contactPerson", "contactName", "person")),
@@ -151,7 +156,7 @@ function toVisitBody(l: LeadInput) {
     date: l.date,
     salesman: l.salesmanId || undefined,
     leadName: l.name.trim(),
-    country: l.country.trim(),
+    country: l.countryId || l.country.trim(),
     location: l.location.trim(),
     businessCategory: l.category,
     contactPerson: l.contactPerson.trim(),

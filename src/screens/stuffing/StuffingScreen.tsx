@@ -21,7 +21,7 @@ import { EmptyView, LargeHeader, LoadingView, Notice, Screen } from "@/component
 import { SelectField } from "@/components/SelectSheet";
 import { Txt } from "@/components/Txt";
 import { useRefresh } from "@/hooks/useBootstrapData";
-import { errorMessage } from "@/api/client";
+import { errorMessage, traceApi } from "@/api/client";
 import { bookingService } from "@/services/bookingService";
 import { packageService, type PackingLine } from "@/services/packageService";
 import { str } from "@/services/mappers";
@@ -106,12 +106,26 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
     setActionError(null);
   };
 
-  /** Moves the selected bookings to Stuffing, then downloads their container packing list (Excel). */
+  /** Go to stuffing, with every API call it makes logged (endpoint, body, status, response). */
   const goToStuffing = async () => {
+    traceApi("go to stuffing");
+    try {
+      await runGoToStuffing();
+    } finally {
+      traceApi(null);
+    }
+  };
+
+  /** Moves the selected bookings to Stuffing, then downloads their container packing list (Excel). */
+  const runGoToStuffing = async () => {
     const list = readyScope;
     if (list.length === 0) return;
     setMoving(true);
     setActionError(null);
+    console.log(
+      "[go to stuffing] bookings",
+      JSON.stringify(list.map((b) => ({ id: b.id, code: b.code, bundles: bundlesOf(b), rowMarkRange: markRanges.get(b.id) ?? null })), null, 2)
+    );
     // Build the sheet first, while the bookings are still on Ready to stuff.
     const built = await containerPackingList(list).then(
       (sheet) => ({ sheet, failure: null }),
@@ -125,33 +139,27 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
         const range = markRanges.get(b.id);
         return range ? [{ bookingId: b.id, bundleMark: Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i) }] : [];
       });
-    const markOf = (id: string) => {
-      const m = marks.find((x) => x.bookingId === id)?.bundleMark;
-      return m?.length ? { from: m[0], to: m[m.length - 1] } : null;
-    };
     console.log(
-      "[go to stuffing] bookings",
-      JSON.stringify(
-        list.map((b) => ({ id: b.id, code: b.code, bundles: bundlesOf(b), markRange: markOf(b.id) })),
-        null,
-        2
-      )
+      "[go to stuffing] bundle marks from",
+      built.sheet ? "packing lists (same as Excel)" : `row ranges (packing lists failed: ${built.failure?.message ?? "unknown"})`
     );
-    console.log("[go to stuffing] bundle-mark source", built.sheet ? "packing lists (same as Excel)" : "row ranges (packing lists failed)");
-    console.log("[go to stuffing] bundle-mark payload", JSON.stringify(marks, null, 2));
-    const missing = list.filter((b) => !markOf(b.id)).map((b) => b.code);
-    if (missing.length) console.log("[go to stuffing] no bundle-mark range for", missing.join(", "));
+    console.log("[go to stuffing] PATCH /bookings/bundle-mark", JSON.stringify(marks, null, 2));
+    const unmarked = list.filter((b) => !marks.some((m) => m.bookingId === b.id)).map((b) => b.code);
+    if (unmarked.length) console.log("[go to stuffing] no bundle marks for", unmarked.join(", "));
     if (marks.length) {
       try {
         await bookingService.updateBundleMarks(marks);
+        console.log("[go to stuffing] bundle marks saved");
       } catch (e) {
-        console.log("[go to stuffing] bundle-mark save failed", e instanceof Error ? e.message : e);
+        console.log("[go to stuffing] bundle marks save failed", errorMessage(e, "unknown error"));
         setMoving(false);
         return setActionError(errorMessage(e, "Couldn't save the bundle marks."));
       }
     }
+    console.log("[go to stuffing] moving to Stuffing", list.map((b) => b.code).join(", "));
     const result = await dispatch(sendManyToStuffing(list.map((b) => b.id)));
     if (sendManyToStuffing.rejected.match(result)) {
+      console.log("[go to stuffing] move failed", result.payload ?? "unknown error");
       setMoving(false);
       return setActionError(result.payload ?? "Couldn't move the bookings to stuffing.");
     }
@@ -175,7 +183,9 @@ export function StuffingScreen({ navigation }: TabScreenProps<"Stuffing">) {
         foot: sheet.foot,
         widths: [12, 16, 18, 28, 10, 10, 18, 11, 11],
       });
+      console.log("[go to stuffing] Excel downloaded:", sheet.bundleCount, "bundles");
     } catch (e) {
+      console.log("[go to stuffing] Excel download failed", e instanceof Error ? e.message : e);
       showError("Moved to stuffing, but the Excel download failed", e instanceof Error ? e.message : "Please try again.");
     } finally {
       setMoving(false);

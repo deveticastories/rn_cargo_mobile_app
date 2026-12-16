@@ -14,7 +14,7 @@ export function useBootstrapData() {
   const pickupMode = useAppSelector(selectPickupMode);
   const crmMode = useAppSelector(selectCrmMode);
   useEffect(() => {
-    // CRM roles (Salesman / Tele Caller) only use the CRM, which loads its own lists; the team gives names.
+    // CRM roles (Salesman / Tele Caller) use the CRM, which loads its own lists; the team gives names.
     if (crmMode) {
       dispatch(ensureMaster("team"));
       return;

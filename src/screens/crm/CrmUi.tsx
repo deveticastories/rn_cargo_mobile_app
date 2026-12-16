@@ -133,8 +133,8 @@ export function ActionTile({ icon, tone, label, count, onPress }: { icon: IconTy
   const surface = useSurface();
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.tile, surface, styles.softShadow, pressed && { opacity: 0.85 }]} accessibilityRole="button">
-      <IconTile icon={icon} tone={tone} size={46} />
-      <Txt size={13} weight="semibold" numberOfLines={1} style={{ marginTop: 12 }}>
+      <IconTile icon={icon} tone={tone} size={36} />
+      <Txt size={12} weight="semibold" numberOfLines={1} style={{ marginTop: 8 }}>
         {label}
       </Txt>
       {count ? (
@@ -246,8 +246,8 @@ const styles = StyleSheet.create({
   search: { flexDirection: "row", alignItems: "center", gap: 12, height: 54, borderRadius: 27, paddingHorizontal: 18 },
   searchInput: { flex: 1, fontSize: 14, fontFamily: fonts.medium, paddingVertical: 0 },
   filterDot: { position: "absolute", top: -2, right: -3, width: 7, height: 7, borderRadius: 4 },
-  tile: { flex: 1, alignItems: "center", borderRadius: 22, paddingTop: 18, paddingBottom: 14, paddingHorizontal: 6 },
-  count: { position: "absolute", top: 10, right: 10, minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 5, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  tile: { flex: 1, alignItems: "center", borderRadius: 18, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 6 },
+  count: { position: "absolute", top: 6, right: 6, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   bannerShadow: { borderRadius: 24, shadowColor: "#0E3341", shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 6 },
   banner: { flexDirection: "row", alignItems: "center", borderRadius: 24, padding: 16 },
   bannerIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },

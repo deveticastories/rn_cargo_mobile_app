@@ -6,29 +6,26 @@
 import React from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import {
-  CalendarCheck,
   CalendarClock,
+  ChevronDown,
   ChevronRight,
-  Flame,
+  Flag,
   MessageCircle,
   Phone,
   PhoneCall,
-  Target,
-  Trophy,
   UserRoundPlus,
   Users,
-  UserX,
 } from "lucide-react-native";
 import { Avatar, Card, IconButton, IconTile, ProgressBar, Tag } from "@/components/primitives";
 import { Bone, SkeletonGroup, SkeletonRow } from "@/components/Skeleton";
 import { Notice } from "@/components/Screen";
 import { Txt } from "@/components/Txt";
-import { callPhone, hasPhone, isHot, openWhatsApp, revisitBadge, revisitPending, type InactiveCustomer } from "@/features/crm/crm";
+import { callPhone, daysAhead, hasPhone, isHot, openWhatsApp, revisitBadge, revisitPending, type InactiveCustomer } from "@/features/crm/crm";
 import { POSITIONS, type FollowUp, type Lead } from "@/services/crmService";
 import type { Tone } from "@/theme/palette";
 import { useTheme } from "@/theme/ThemeProvider";
 import { fullDate, greeting, longToday, shortDate, todayISO } from "@/utils/format";
-import { ActionTile, Banner, crmCard, MiniTile, Panel, SearchPill, useSurface } from "./CrmUi";
+import { ActionTile, Banner, crmCard, Panel, useSurface } from "./CrmUi";
 
 type IconType = React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 
@@ -82,6 +79,7 @@ export function LeadCard({
   onOpen,
   onRevisit,
   assign,
+  onStatus,
 }: {
   lead: Lead;
   /** Shown to admins, who see every salesman's leads. */
@@ -90,22 +88,43 @@ export function LeadCard({
   onRevisit: () => void;
   /** Admin only: who already has the call, or how to hand it to one. */
   assign?: { withName?: string; onAssign: () => void };
+  /** Tap the status to change the lead's position (Fresh Call, Follow Up, …). */
+  onStatus?: () => void;
 }) {
   const t = useTheme();
   const surface = useSurface();
   const rv = revisitBadge(l);
+  const tone = STAGE_TONE[l.position] ?? "neutral";
   return (
     <Card onPress={onOpen} style={[styles.card, crmCard.card, surface]}>
       <View style={styles.rowBetween}>
         <Eyebrow>
           {l.shipment} · {fullDate(l.date)}
         </Eyebrow>
-        <Status label={l.position} tone={STAGE_TONE[l.position] ?? "neutral"} />
+        {onStatus ? (
+          <Pressable
+            onPress={onStatus}
+            hitSlop={10}
+            style={({ pressed }) => [styles.statusBtn, pressed && { opacity: 0.6 }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Status ${l.position}. Change`}
+          >
+            <View style={[styles.dot, { backgroundColor: tone === "neutral" ? t.textMuted : t.tones[tone].fg }]} />
+            <Txt size={12} weight="semibold" color={tone === "neutral" ? t.textMuted : t.tones[tone].fg} numberOfLines={1}>
+              {l.position}
+            </Txt>
+            <ChevronDown size={14} color={tone === "neutral" ? t.textMuted : t.tones[tone].fg} />
+          </Pressable>
+        ) : (
+          <Status label={l.position} tone={tone} />
+        )}
       </View>
-      <Txt size={14.5} weight="bold" numberOfLines={1} style={{ marginTop: 8 }}>
-        {l.priority === "High" && <Txt color={t.tones.danger.fg}>● </Txt>}
-        {l.name}
-      </Txt>
+      <View style={[styles.inline, { marginTop: 8 }]}>
+        {l.priority === "High" && <Flag size={14} color={t.tones.danger.fg} strokeWidth={2} accessibilityLabel="High priority" />}
+        <Txt size={14.5} weight="bold" numberOfLines={1} style={{ flex: 1 }}>
+          {l.name}
+        </Txt>
+      </View>
       <Txt size={12} muted numberOfLines={1}>
         {placeOf(l) || "—"}
       </Txt>
@@ -347,7 +366,6 @@ export function CrmDashboardSkeleton() {
   const surface = useSurface();
   return (
     <SkeletonGroup label="Loading CRM" style={styles.dash}>
-      <Bone h={50} r={25} />
       <View style={styles.hello}>
         <Bone w={110} h={11} />
         <Bone w={190} h={20} r={8} style={{ marginTop: 8 }} />
@@ -355,7 +373,7 @@ export function CrmDashboardSkeleton() {
       <View style={styles.tiles}>
         {[0, 1, 2].map((i) => (
           <View key={i} style={[styles.skTile, surface]}>
-            <Bone w={46} h={46} r={13} />
+            <Bone w={36} h={36} r={10} />
             <Bone w="60%" h={11} style={{ marginTop: 12 }} />
           </View>
         ))}
@@ -400,6 +418,10 @@ export function CrmDashboard({
   refresh,
   onKpi,
   todo,
+  profile,
+  onStage,
+  onOpenLead,
+  onRevisit,
 }: {
   mine: Lead[];
   leads: Lead[];
@@ -412,43 +434,64 @@ export function CrmDashboard({
   refresh: React.ReactElement<React.ComponentProps<typeof RefreshControl>>;
   onKpi: (k: Kpi) => void;
   todo: TodoItem[];
+  /** Salesman's Home: the profile avatar, shown at the top left beside the greeting. */
+  profile?: React.ReactNode;
+  /** A pipeline stage was tapped: list the leads at that stage. */
+  onStage?: (position: string) => void;
+  onOpenLead?: (lead: Lead) => void;
+  onRevisit?: (lead: Lead) => void;
 }) {
   const t = useTheme();
   const today = todayISO();
-  const won = mine.filter((l) => l.position === "Conversion Call").length;
-  const conversion = mine.length ? Math.round((won / mine.length) * 100) : 0;
   const revisitsDue = mine.filter((l) => revisitPending(l) && l.revisitDate <= today).length;
   const pendingCalls = calls.filter((c) => c.status === "Pending").length;
-  const loggedToday = mine.filter((l) => l.date === today).length;
   const hot = mine.filter(isHot).length;
   const stageCounts = POSITIONS.map((p) => ({ p, n: mine.filter((l) => l.position === p).length }));
+  // This week (Monday on): leads logged, revisits made, and leads at Conversion Call.
+  const weekStart = (() => {
+    const d = new Date();
+    return daysAhead(-((d.getDay() + 6) % 7));
+  })();
+  const week = mine.filter((l) => l.date >= weekStart);
+  const weekStats = [
+    { label: "Leads added", value: week.length },
+    { label: "Revisits made", value: mine.filter((l) => l.revisitDone && (l.revisitDoneOn || l.revisitDate) >= weekStart).length },
+    { label: "Conversions", value: week.filter((l) => l.position === "Conversion Call").length },
+  ];
+  // Revisits in the next 7 days (today's and overdue ones are already in To do).
+  const weekAhead = daysAhead(7);
+  const upcoming = mine
+    .filter((l) => revisitPending(l) && l.revisitDate > today && l.revisitDate <= weekAhead)
+    .sort((a, b) => a.revisitDate.localeCompare(b.revisitDate));
+  const recent = [...mine].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
   const stageColor = (p: string) => (STAGE_TONE[p] === "neutral" ? t.borderStrong : t.tones[STAGE_TONE[p]].fg);
 
   return (
     <ScrollView contentContainerStyle={styles.dash} refreshControl={refresh} showsVerticalScrollIndicator={false}>
-      <SearchPill placeholder="Search leads" onPress={() => onKpi("search")} onFilter={() => onKpi("search")} />
-
       {error && (
         <View style={{ marginTop: 14 }}>
           <Notice message={error} />
         </View>
       )}
 
-      <View style={styles.hello}>
-        <Txt size={13} muted>
-          {longToday()}
-        </Txt>
-        <Txt size={22} weight="bold" style={{ marginTop: 2 }}>
-          {greeting()}, {name.split(" ")[0]}
-        </Txt>
+      <View style={[styles.hello, styles.helloRow]}>
+        {profile}
+        <View style={{ flex: 1, marginLeft: profile ? 12 : 0 }}>
+          <Txt size={12} muted>
+            {longToday()}
+          </Txt>
+          <Txt size={17} weight="bold" style={{ marginTop: 1 }} numberOfLines={1}>
+            {greeting()}, {name.split(" ")[0]}
+          </Txt>
+        </View>
       </View>
       <View style={styles.tiles}>
         <ActionTile icon={Users} tone="info" label={isAdmin ? "Leads" : "My leads"} count={mine.length} onPress={() => onKpi("all")} />
-        <ActionTile icon={CalendarClock} tone="warning" label="Revisits" count={revisitsDue} onPress={() => onKpi("rev")} />
+        <ActionTile icon={CalendarClock} tone="info" label="Revisits" count={revisitsDue} onPress={() => onKpi("rev")} />
         {isAdmin ? (
-          <ActionTile icon={PhoneCall} tone="purple" label="Follow-ups" count={pendingCalls} onPress={() => onKpi("calls")} />
+          <ActionTile icon={PhoneCall} tone="info" label="Follow-ups" count={pendingCalls} onPress={() => onKpi("calls")} />
         ) : (
-          <ActionTile icon={Flame} tone="danger" label="High priority" count={hot} onPress={() => onKpi("hot")} />
+          <ActionTile icon={Flag} tone="info" label="High priority" count={hot} onPress={() => onKpi("hot")} />
         )}
       </View>
 
@@ -464,16 +507,50 @@ export function CrmDashboard({
         </View>
       )}
 
-      <Panel title="Overview" onViewAll={() => onKpi("all")} style={{ marginTop: 18 }}>
-        <View style={styles.grid}>
-          <MiniTile icon={Flame} tone="danger" value={hot} label="High priority" onPress={() => onKpi("hot")} />
-          <MiniTile icon={Target} tone="warning" value={mine.filter((l) => l.position === "Decision Call").length} label="Decision calls" onPress={() => onKpi("likely")} />
-          <MiniTile icon={Trophy} tone="success" value={won} label={`Conversion calls · ${conversion}%`} onPress={() => onKpi("won")} />
-          {isAdmin ? (
-            <MiniTile icon={UserX} tone="neutral" value={inactive.length} label="Inactive customers" onPress={() => onKpi("dorm")} />
-          ) : (
-            <MiniTile icon={CalendarCheck} tone="info" value={loggedToday} label="Added today" onPress={() => onKpi("today")} />
-          )}
+      <Panel title="This week" style={{ marginTop: 18 }}>
+        <View style={styles.weekRow}>
+          {weekStats.map((w, i) => (
+            <View key={w.label} style={[styles.weekCell, i > 0 && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: t.border }]}>
+              <Txt size={20} weight="bold">
+                {w.value}
+              </Txt>
+              <Txt size={11.5} muted numberOfLines={1} style={{ marginTop: 2 }}>
+                {w.label}
+              </Txt>
+            </View>
+          ))}
+        </View>
+      </Panel>
+
+      <Panel title="Pipeline" onViewAll={() => onKpi("all")} style={{ marginTop: 16 }}>
+        <View style={styles.pipe}>
+          {stageCounts.map(({ p, n }) => (n > 0 ? <View key={p} style={{ flex: n, height: 10, borderRadius: 5, backgroundColor: stageColor(p) }} /> : null))}
+          {mine.length === 0 && <View style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: t.surfaceAlt }} />}
+        </View>
+        <View style={styles.legend}>
+          {stageCounts.map(({ p, n }) => (
+            <Pressable
+              key={p}
+              onPress={onStage ? () => onStage(p) : undefined}
+              disabled={!onStage}
+              style={({ pressed }) => [styles.legendItem, pressed && { opacity: 0.6 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${p}: ${n} lead${n === 1 ? "" : "s"}`}
+            >
+              <View style={[styles.dot, { backgroundColor: stageColor(p) }]} />
+              <Txt size={12} muted numberOfLines={1} style={{ flex: 1 }}>
+                {p}
+              </Txt>
+              <Txt size={13} weight="bold">
+                {n}
+              </Txt>
+              {mine.length > 0 && (
+                <Txt size={11} soft style={{ marginLeft: 4, minWidth: 30, textAlign: "right" }}>
+                  {Math.round((n / mine.length) * 100)}%
+                </Txt>
+              )}
+            </Pressable>
+          ))}
         </View>
       </Panel>
 
@@ -489,7 +566,7 @@ export function CrmDashboard({
               onPress={a.go}
               style={({ pressed }) => [styles.todo, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border }, pressed && { opacity: 0.7 }]}
             >
-              <IconTile icon={a.icon} tone={a.tone} size={40} />
+              <IconTile icon={a.icon} tone="neutral" size={40} />
               <View style={{ flex: 1, marginHorizontal: 12 }}>
                 <Txt size={14.5} weight="bold" numberOfLines={1}>
                   {a.name}
@@ -512,24 +589,67 @@ export function CrmDashboard({
         )}
       </Panel>
 
-      <Panel title="Pipeline" onViewAll={() => onKpi("all")} style={{ marginTop: 16 }}>
-        <View style={styles.pipe}>
-          {stageCounts.map(({ p, n }) => (n > 0 ? <View key={p} style={{ flex: n, height: 10, borderRadius: 5, backgroundColor: stageColor(p) }} /> : null))}
-          {mine.length === 0 && <View style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: t.surfaceAlt }} />}
-        </View>
-        <View style={styles.legend}>
-          {stageCounts.map(({ p, n }) => (
-            <View key={p} style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: stageColor(p) }]} />
-              <Txt size={12} muted numberOfLines={1} style={{ flex: 1 }}>
-                {p}
-              </Txt>
-              <Txt size={13} weight="bold">
-                {n}
-              </Txt>
-            </View>
-          ))}
-        </View>
+      <Panel title="Upcoming revisits" onViewAll={() => onKpi("rev")} style={{ marginTop: 16 }}>
+        {upcoming.length === 0 ? (
+          <Txt size={13} muted>
+            No revisits in the next 7 days.
+          </Txt>
+        ) : (
+          upcoming.slice(0, 4).map((l, i) => (
+            <Pressable
+              key={l.id}
+              onPress={onRevisit ? () => onRevisit(l) : undefined}
+              disabled={!onRevisit}
+              style={({ pressed }) => [styles.todo, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border }, pressed && { opacity: 0.7 }]}
+            >
+              <View style={[styles.dateBox, { backgroundColor: t.tones.info.bg }]}>
+                <Txt size={15} weight="bold" color={t.tones.info.fg}>
+                  {l.revisitDate.slice(8, 10)}
+                </Txt>
+                <Txt size={10} weight="semibold" color={t.tones.info.fg} uppercase>
+                  {new Date(`${l.revisitDate}T00:00:00`).toLocaleString("en", { month: "short" })}
+                </Txt>
+              </View>
+              <View style={{ flex: 1, marginHorizontal: 12 }}>
+                <Txt size={14.5} weight="bold" numberOfLines={1}>
+                  {l.name}
+                </Txt>
+                <Txt size={12} muted numberOfLines={1} style={{ marginTop: 1 }}>
+                  {l.revisitNote || placeOf(l) || l.position}
+                </Txt>
+              </View>
+              <ChevronRight size={16} color={t.textMuted} />
+            </Pressable>
+          ))
+        )}
+      </Panel>
+
+      <Panel title="Recent leads" onViewAll={() => onKpi("all")} style={{ marginTop: 16 }}>
+        {recent.length === 0 ? (
+          <Txt size={13} muted>
+            No leads yet. Use the + button to add one.
+          </Txt>
+        ) : (
+          recent.map((l, i) => (
+            <Pressable
+              key={l.id}
+              onPress={onOpenLead ? () => onOpenLead(l) : undefined}
+              disabled={!onOpenLead}
+              style={({ pressed }) => [styles.todo, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border }, pressed && { opacity: 0.7 }]}
+            >
+              <Avatar name={l.name} size={40} tone="neutral" />
+              <View style={{ flex: 1, marginHorizontal: 12 }}>
+                <Txt size={14.5} weight="bold" numberOfLines={1}>
+                  {l.name}
+                </Txt>
+                <Txt size={12} muted numberOfLines={1} style={{ marginTop: 1 }}>
+                  {[shortDate(l.date), placeOf(l)].filter(Boolean).join(" · ")}
+                </Txt>
+              </View>
+              <Status label={l.position} tone={STAGE_TONE[l.position] ?? "neutral"} />
+            </Pressable>
+          ))
+        )}
       </Panel>
 
       {isAdmin && (
@@ -574,6 +694,7 @@ export function CrmDashboard({
 const styles = StyleSheet.create({
   card: { marginBottom: 14 },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  statusBtn: { flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 10, flexShrink: 0 },
   status: { flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 10, maxWidth: "60%" },
   dot: { width: 8, height: 8, borderRadius: 4 },
   tags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 12 },
@@ -583,13 +704,17 @@ const styles = StyleSheet.create({
   logBtn: { marginTop: 12, height: 46, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14 },
   dash: { paddingHorizontal: 20, paddingBottom: 40 },
-  hello: { marginTop: 22, marginBottom: 12 },
-  tiles: { flexDirection: "row", gap: 12 },
-  skTile: { flex: 1, alignItems: "center", borderRadius: 22, paddingTop: 18, paddingBottom: 14 },
+  hello: { marginTop: 14, marginBottom: 32 },
+  helloRow: { flexDirection: "row", alignItems: "center" },
+  tiles: { flexDirection: "row", gap: 10 },
+  skTile: { flex: 1, alignItems: "center", borderRadius: 18, paddingTop: 12, paddingBottom: 10 },
   skMini: { width: "48.5%", flexDirection: "row", alignItems: "center", paddingVertical: 6 },
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 },
   todo: { flexDirection: "row", alignItems: "center", paddingVertical: 12 },
   pipe: { flexDirection: "row", gap: 3 },
+  weekRow: { flexDirection: "row" },
+  weekCell: { flex: 1, alignItems: "center", paddingVertical: 2 },
+  dateBox: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   legend: { flexDirection: "row", flexWrap: "wrap", marginTop: 16, rowGap: 10 },
   legendItem: { width: "50%", flexDirection: "row", alignItems: "center", gap: 7, paddingRight: 14 },
   person: { flexDirection: "row", alignItems: "center", paddingVertical: 12 },

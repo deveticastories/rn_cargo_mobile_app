@@ -94,13 +94,10 @@ export const financeService = {
   },
   async listCreditNotes(): Promise<CreditNoteEntry[]> {
     // This one nests a level deeper: `{ creditNotes: { creditNoteList, pettyCashBalance, ... } }`.
-    const { status, data } = await api.get<{ creditNotes?: { creditNoteList?: BackendDoc[] } }>(API_ENDPOINTS.CREDIT_NOTES.BASE, {
+    const { data } = await api.get<{ creditNotes?: { creditNoteList?: BackendDoc[] } }>(API_ENDPOINTS.CREDIT_NOTES.BASE, {
       params: { _t: Date.now() },
     });
-    console.log("[funds] GET /credit-notes", status, JSON.stringify(data, null, 2));
-    const list = (data.creditNotes?.creditNoteList ?? []).map(toCreditNote);
-    console.log("[funds] mapped", list.length, "entries", JSON.stringify(list, null, 2));
-    return list;
+    return (data.creditNotes?.creditNoteList ?? []).map(toCreditNote);
   },
   /**
    * Pickup payments paid from petty cash (`GET /petty-cash/pickup-payments`), for the Wallet.
@@ -108,8 +105,7 @@ export const financeService = {
    * pickup assign's fields itself or under `pickupAssign`; all of those are read.
    */
   async getPickupPayments(): Promise<{ total: number | null; entries: PickupPayment[] }> {
-    const { status, data } = await api.get(API_ENDPOINTS.PETTY_CASH_PICKUP_PAYMENTS, { params: { _t: Date.now() } });
-    console.log("[wallet] GET /petty-cash/pickup-payments", status, JSON.stringify(data, null, 2));
+    const { data } = await api.get(API_ENDPOINTS.PETTY_CASH_PICKUP_PAYMENTS, { params: { _t: Date.now() } });
     const body = (data ?? {}) as Record<string, unknown>;
     const inner = body.data;
     const firstArray = (o: unknown): BackendDoc[] | null => {
@@ -134,14 +130,12 @@ export const financeService = {
         date: str(d.paidAt ?? d.paymentDate ?? d.date ?? d.updatedAt ?? d.createdAt ?? pa.updatedAt),
       };
     });
-    console.log("[wallet] pickup payments mapped", entries.length, "entries");
     return { total: totalOf(inner) ?? totalOf(body), entries };
   },
   /** Petty cash totals as cargo-backend works them out (`GET /petty-cash`). */
   async getPettyCash(): Promise<PettyCashSummary> {
     // `_t` makes every read a new URL, so no cached copy (device or proxy) can hide a new fund.
-    const { status, data } = await api.get(API_ENDPOINTS.PETTY_CASH, { params: { _t: Date.now() } });
-    console.log("[funds] GET /petty-cash", status, JSON.stringify(data, null, 2));
+    const { data } = await api.get(API_ENDPOINTS.PETTY_CASH, { params: { _t: Date.now() } });
     const doc = itemFrom(data, "data");
     return {
       cashInHand: num(doc.pettyCashInHand),

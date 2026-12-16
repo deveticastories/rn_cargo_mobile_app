@@ -39,13 +39,9 @@ export const fetchFinance = createAppAsyncThunk("finance/fetch", async (_: void,
     financeService.listCreditNotes(),
     financeService.getPettyCash(),
   ]);
-  if (creditNotes.status === "rejected") console.log("[funds] GET /credit-notes failed", errorMessage(creditNotes.reason, "unknown error"));
-  if (pettyCash.status === "rejected") console.log("[funds] GET /petty-cash failed", errorMessage(pettyCash.reason, "unknown error"));
   const failed = [invoices, receipts, expenses, creditNotes, pettyCash].find((r) => r.status === "rejected") as
     | PromiseRejectedResult
     | undefined;
-  // The Finance screen shows no warning banner, so a failed list is only reported here.
-  if (failed) console.log("[finance] load failed", errorMessage(failed.reason, "Some finance data couldn't be loaded."));
   return {
     invoices: invoices.status === "fulfilled" ? invoices.value : prev.invoices,
     receipts: receipts.status === "fulfilled" ? receipts.value : prev.receipts,

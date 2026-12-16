@@ -1,9 +1,12 @@
 /** CRM lists — leads (daily visits) and follow-up calls — shared by the CRM screens and the lead form. */
 import { createSlice } from "@reduxjs/toolkit";
 import { errorMessage } from "@/api/client";
+import { countryNameFrom } from "@/hooks/useCustomerLookup";
+import { isObjectId } from "@/services/mappers";
 import { crmService, type FollowUp, type FollowUpInput, type Lead, type LeadInput, type RevisitChange } from "@/services/crmService";
 import type { LoadStatus } from "@/types";
 import { createAppAsyncThunk } from "../thunk";
+import { fetchMaster } from "./mastersSlice";
 
 interface CrmState {
   leads: Lead[];
@@ -16,12 +19,32 @@ interface CrmState {
 const initialState: CrmState = { leads: [], calls: [], status: "idle", error: null, saving: false };
 
 /** Reads both lists side by side; one failing (e.g. a role without access to it) keeps the other. */
-export const fetchCrm = createAppAsyncThunk("crm/fetch", async (_: void, { getState }) => {
+export const fetchCrm = createAppAsyncThunk("crm/fetch", async (_: void, { getState, dispatch }) => {
   const prev = getState().crm;
-  const [leads, calls] = await Promise.allSettled([crmService.listLeads(), crmService.listCalls()]);
+  // Countries too, when not loaded yet: leads saved with a country id are shown by its name.
+  const needCountries = getState().masters.countries.items.length === 0;
+  const [leads, calls] = await Promise.allSettled([
+    crmService.listLeads(),
+    crmService.listCalls(),
+    needCountries ? dispatch(fetchMaster("countries")) : null,
+  ]);
   const failed = [leads, calls].find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+  const countries = getState().masters.countries.items;
+  // Every lead gets both: the country's name to show and its _id to send back on save.
+  const idOfName = (name: string) => {
+    const k = name.trim().toLowerCase();
+    return k ? countries.find((c) => String(c.name ?? "").trim().toLowerCase() === k)?._id ?? "" : "";
+  };
+  const named = (list: Lead[]) =>
+    list.map((l) =>
+      isObjectId(l.country)
+        ? { ...l, country: countryNameFrom(countries, l.country), countryId: l.countryId || l.country }
+        : l.countryId
+          ? l
+          : { ...l, countryId: String(idOfName(l.country)) }
+    );
   return {
-    leads: leads.status === "fulfilled" ? leads.value : prev.leads,
+    leads: leads.status === "fulfilled" ? named(leads.value) : prev.leads,
     calls: calls.status === "fulfilled" ? calls.value : prev.calls,
     error: failed ? errorMessage(failed.reason, "Some CRM data couldn't be loaded.") : null,
   };

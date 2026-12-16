@@ -6,7 +6,7 @@
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { Truck } from "lucide-react-native";
+import { Receipt, Truck } from "lucide-react-native";
 import { Card, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
 import { Txt } from "@/components/Txt";
 import type { PickupPayment } from "@/services/financeService";
@@ -16,23 +16,36 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { money, shortDate } from "@/utils/format";
 
 const PICKUP_BOY = "Our Pickup Boy";
+const SALESMAN = "Salesman";
 const PAGE = 5;
 
 /**
  * `payments`: pickup payments from `GET /petty-cash/pickup-payments` — used for "Used" and its history.
  * Without them (not loaded / the call failed) the wallet falls back to the pickup assigns marked Paid.
  */
-export function PickupWallet({ payments }: { payments?: { total: number | null; entries: PickupPayment[] } | null }) {
+export function PickupWallet({
+  payments,
+  sales = false,
+}: {
+  payments?: { total: number | null; entries: PickupPayment[] } | null;
+  /** Salesman's wallet: funds credited to "Salesman", used by their daily expenses. */
+  sales?: boolean;
+}) {
   const t = useTheme();
   const creditNotes = useAppSelector((s) => s.finance.creditNotes);
+  const expenses = useAppSelector((s) => s.finance.expenses);
   const financeStatus = useAppSelector((s) => s.finance.status);
   const pickups = useAppSelector((s) => s.masters.pickupAssigns.items);
   const [showAll, setShowAll] = useState(false);
 
-  const credited = useMemo(() => creditNotes.filter((n) => n.assigned === PICKUP_BOY).reduce((sum, n) => sum + n.amount, 0), [creditNotes]);
+  const credited = useMemo(() => creditNotes.filter((n) => n.assigned === (sales ? SALESMAN : PICKUP_BOY)).reduce((sum, n) => sum + n.amount, 0),
+    [creditNotes, sales]
+  );
   // Newest payment first: from the pickup-payments API, else the Paid pickups (last updated when marked Paid).
   const used = useMemo(() => {
-    const list: PickupPayment[] = payments
+    const list: PickupPayment[] = sales
+      ? expenses.map((e) => ({ id: e.id, lrNo: "", transport: e.type || "Expense", date: e.date, amount: e.amount }))
+      : payments
       ? payments.entries.map((p) => ({ ...p, transport: p.transport || "Transport" }))
       : pickups
           .filter((p) => p.paymentStatus === "Paid")
@@ -44,9 +57,9 @@ export function PickupWallet({ payments }: { payments?: { total: number | null; 
             amount: Number(p.amount ?? 0),
           }));
     return [...list].sort((a, b) => (b.date > a.date ? 1 : -1));
-  }, [payments, pickups]);
+  }, [payments, pickups, sales, expenses]);
   // The API's own total when it sends one; otherwise the sum of the entries.
-  const usedTotal = payments?.total ?? used.reduce((sum, u) => sum + u.amount, 0);
+  const usedTotal = (sales ? null : payments?.total) ?? used.reduce((sum, u) => sum + u.amount, 0);
   const balance = credited - usedTotal;
   const shown = showAll ? used : used.slice(0, PAGE);
 
@@ -65,7 +78,8 @@ export function PickupWallet({ payments }: { payments?: { total: number | null; 
         </View>
         <View style={styles.between}>
           <Txt size={12} muted>
-            {used.length} paid pickup{used.length === 1 ? "" : "s"}
+            {used.length} {sales ? "expense" : "paid pickup"}
+            {used.length === 1 ? "" : "s"}
           </Txt>
           <Txt size={12} muted>
             {credited ? Math.round((usedTotal / credited) * 100) : 0}% used
@@ -89,23 +103,18 @@ export function PickupWallet({ payments }: { payments?: { total: number | null; 
             </Txt>
           </View>
         </View>
-        {balance < 0 && (
-          <Txt size={12} color={t.tones.danger.fg} style={{ marginTop: 10 }}>
-            More has been paid out than credited — ask for funds to be added.
-          </Txt>
-        )}
       </Card>
 
       <SectionTitle title="Used history" />
       <Card padded={false}>
         {used.length === 0 ? (
           <Txt muted align="center" style={{ padding: 24 }}>
-            {financeStatus === "loading" ? "Loading…" : "No paid pickups yet."}
+            {financeStatus === "loading" ? "Loading…" : sales ? "No expenses yet." : "No paid pickups yet."}
           </Txt>
         ) : (
           shown.map((u, i) => (
             <View key={u.id} style={[styles.row, i < shown.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border }]}>
-              <IconTile icon={Truck} tone="info" size={38} />
+              <IconTile icon={sales ? Receipt : Truck} tone={sales ? "neutral" : "info"} size={38} />
               <View style={{ flex: 1, marginHorizontal: 12 }}>
                 {/* Transport, then its LR number, then the paid date. */}
                 <Txt size={14} weight="bold" numberOfLines={1}>

@@ -9,7 +9,7 @@ import type { TabScreenProps } from "@/navigation/types";
 import { CrmView } from "./CrmScreen";
 
 export function SalesHomeScreen(_: TabScreenProps<"Home">) {
-  return <CrmView view="dash" title="My performance" />;
+  return <CrmView view="dash" />;
 }
 
 export function SalesLeadsScreen({ route }: TabScreenProps<"Leads">) {

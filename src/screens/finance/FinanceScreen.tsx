@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChartColumn, ChevronLeft, FileText, Receipt, Truck, Wallet, X } from "lucide-react-native";
-import { errorMessage } from "@/api/client";
 import { financeService, type PickupPayment } from "@/services/financeService";
 import { Button } from "@/components/Button";
 import { TextField } from "@/components/TextField";
@@ -60,10 +59,7 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
       financeService
         .getPickupPayments()
         .then((r) => setPickupPayments(r.entries))
-        .catch((e: unknown) => {
-          console.log("[finance] GET /petty-cash/pickup-payments failed", errorMessage(e, "unknown error"));
-          setPickupPayments((prev) => prev ?? []);
-        }),
+        .catch(() => setPickupPayments((prev) => prev ?? [])),
     []
   );
   useEffect(() => {

@@ -51,10 +51,7 @@ export const fetchMasterItem = createAppAsyncThunk(
 
 /** Sets a pickup assign's payment status ("Unpaid" / "Paid") — `PATCH /pickup-assigns/:id/payment-status`. */
 async function setPickupPaymentStatus(id: string, paymentStatus: string): Promise<void> {
-  const body = { paymentStatus };
-  console.log("[pickup assign] PATCH payment-status", id, JSON.stringify(body));
-  const { status, data } = await api.patch(API_ENDPOINTS.PICKUP_ASSIGNS.PAYMENT_STATUS(id), body);
-  console.log("[pickup assign] payment-status saved", status, JSON.stringify(data));
+  await api.patch(API_ENDPOINTS.PICKUP_ASSIGNS.PAYMENT_STATUS(id), { paymentStatus });
 }
 
 /** Create (no `id`) or update a record from form values, then re-read the list so refs come back populated. */
@@ -79,22 +76,11 @@ export const saveMaster = createAppAsyncThunk(
         Object.assign(payload, statusPayload(def, true));
         const paymentStatus = String(payload.paymentStatus || "Unpaid");
         delete payload.paymentStatus;
-        console.log("[create pickup] form values", JSON.stringify(args.values, null, 2));
-        console.log("[create pickup] POST /pickup-assigns", JSON.stringify(payload, null, 2));
-        try {
-          const created = await masterService.create(def, payload);
-          console.log("[create pickup] created", JSON.stringify(created, null, 2));
-          const id = created?._id ? String(created._id) : "";
-          console.log("[create pickup] id from create response", id || "missing");
-          if (!id) throw new Error("The pickup assign was created, but its payment status couldn't be set (no _id in the response).");
-          await setPickupPaymentStatus(id, paymentStatus);
-          const fresh = await masterService.list(def);
-          console.log("[create pickup] done, list has", fresh.length, "pickup assigns");
-          return { key: args.key, items: fresh };
-        } catch (e) {
-          console.log("[create pickup] failed", errorMessage(e, "unknown error"));
-          throw e;
-        }
+        const created = await masterService.create(def, payload);
+        const id = created?._id ? String(created._id) : "";
+        if (!id) throw new Error("The pickup assign was created, but its payment status couldn't be set (no _id in the response).");
+        await setPickupPaymentStatus(id, paymentStatus);
+        return { key: args.key, items: await masterService.list(def) };
       } else {
         if (def.hasStatus) Object.assign(payload, statusPayload(def, true));
         if (def.autoCode) {

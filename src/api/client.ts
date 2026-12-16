@@ -91,14 +91,6 @@ function isSessionError(status: number, message: string): boolean {
 function toApiError(error: AxiosError<{ message?: string }>): ApiError {
   if (!error.response) {
     const timedOut = error.code === "ECONNABORTED" || error.code === "ETIMEDOUT";
-    const { method, baseURL, url, timeout } = error.config ?? {};
-    console.log(timedOut ? "[api] request timed out" : "[api] couldn't reach the server", {
-      method: method?.toUpperCase(),
-      url: `${baseURL ?? ""}${url ?? ""}`,
-      code: error.code,
-      message: error.message,
-      timeout,
-    });
     return new ApiError(
       timedOut
         ? "The server is taking too long to respond. Please try again."
@@ -112,13 +104,40 @@ function toApiError(error: AxiosError<{ message?: string }>): ApiError {
   return new ApiError(`Request failed (${status}).`, status);
 }
 
+/**
+ * API tracing for debugging a flow: while a label is set (`traceApi("go to stuffing")`), every request
+ * logs its endpoint, body, status and response under that label. `traceApi(null)` turns it off.
+ */
+let traceLabel: string | null = null;
+export function traceApi(label: string | null): void {
+  traceLabel = label;
+}
+const json = (v: unknown) => {
+  if (v === undefined || v === "") return "";
+  try {
+    return JSON.stringify(typeof v === "string" ? JSON.parse(v) : v, null, 2);
+  } catch {
+    return String(v);
+  }
+};
+function traceRequest(config: InternalAxiosRequestConfig | undefined, status: number | string, data: unknown) {
+  if (!traceLabel || !config) return;
+  const method = (config.method ?? "get").toUpperCase();
+  const url = `${config.baseURL ?? ""}${config.url ?? ""}`;
+  console.log(`[${traceLabel}] ${method} ${url}${config.data ? `\nbody: ${json(config.data)}` : ""}\n→ ${status}\nresponse: ${json(data)}`);
+}
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    traceRequest(response.config, response.status, response.data);
+    return response;
+  },
   async (error: unknown) => {
     if (error instanceof ApiError) throw error;
     if (!axios.isAxiosError(error)) {
       throw new ApiError("Something went wrong. Please try again.", NETWORK_ERROR_STATUS);
     }
+    traceRequest(error.config, error.response?.status ?? `no response (${error.code ?? "network error"})`, error.response?.data);
 
     const apiError = toApiError(error as AxiosError<{ message?: string }>);
     const config = error.config;

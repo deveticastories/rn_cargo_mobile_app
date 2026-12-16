@@ -114,7 +114,6 @@ export const bookingService = {
   },
   /** Saves each booking's bundle marks (serial nos running across the batch). */
   async updateBundleMarks(marks: { bookingId: string; bundleMark: number[] }[]): Promise<void> {
-    const { status, data } = await api.patch(API_ENDPOINTS.BOOKINGS.BUNDLE_MARK, marks);
-    console.log("[go to stuffing] bundle-mark saved", status, JSON.stringify(data, null, 2));
+    await api.patch(API_ENDPOINTS.BOOKINGS.BUNDLE_MARK, marks);
   },
 };

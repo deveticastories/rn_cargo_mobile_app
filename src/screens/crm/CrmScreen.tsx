@@ -11,9 +11,11 @@
  * (see RootNavigator), each showing one part of it through `CrmView` with a fixed `view`.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, FlatList, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { BackHandler, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import { CalendarClock, ChevronLeft, Flame, PhoneCall, UserX } from "lucide-react-native";
+import { CalendarClock, Check, ChevronLeft, Flag, PhoneCall, UserX } from "lucide-react-native";
+import { showToast } from "@/components/AppToast";
+import { traceApi } from "@/api/client";
 import { BottomSheet } from "@/components/ActionSheet";
 import { Button } from "@/components/Button";
 import { DatePickerField } from "@/components/DatePickerField";
@@ -31,15 +33,15 @@ import {
   type InactiveCustomer,
 } from "@/features/crm/crm";
 import type { LeadPreset, MoreScreenProps } from "@/navigation/types";
-import { POSITIONS, type FollowUp, type Lead } from "@/services/crmService";
+import { POSITIONS, type FollowUp, type Lead, type Position } from "@/services/crmService";
 import { ensureMaster } from "@/store/ensure";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchBookings } from "@/store/slices/bookingsSlice";
-import { fetchCrm } from "@/store/slices/crmSlice";
+import { fetchCrm, saveLead } from "@/store/slices/crmSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import { initials, shortDate, todayISO } from "@/utils/format";
 import { AssignCallSheet, LogResponseSheet, RevisitSheet, type CallTarget } from "./CallSheets";
-import { CallCard, CrmDashboard, CrmDashboardSkeleton, InactiveRow, LeadCard, RevisitCard } from "./CrmParts";
+import { CallCard, CrmDashboard, CrmDashboardSkeleton, InactiveRow, LeadCard, RevisitCard, STAGE_TONE } from "./CrmParts";
 import { CenterHeader, crmCard, RoundButton, SearchPill, SoftBackground, useSurface } from "./CrmUi";
 
 export type Tab = "dash" | "leads" | "rev" | "dorm" | "fu";
@@ -157,6 +159,28 @@ export function CrmView({
   const [logCall, setLogCall] = useState<FollowUp | null>(null);
   const [revTab, setRevTab] = useState<RevTab>("due");
   const [revisitLead, setRevisitLead] = useState<Lead | null>(null);
+  // Change a lead's position (status) from its card.
+  const [statusLead, setStatusLead] = useState<Lead | null>(null);
+  const [statusSaving, setStatusSaving] = useState<Position | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const openStatus = (l: Lead) => {
+    setStatusError(null);
+    setStatusLead(l);
+  };
+  const changeStatus = async (l: Lead, position: Position) => {
+    if (position === l.position) return setStatusLead(null);
+    setStatusSaving(position);
+    setStatusError(null);
+    const { id: _id, salesmanName: _n, revisitDone, revisitDoneOn: _d, ...rest } = l;
+    // As on the lead form: a revisit already made isn't sent again (that would reopen it).
+    const input = revisitDone ? { ...rest, revisitDate: "", revisitNote: "", position } : { ...rest, position };
+    traceApi("change status");
+    const result = await dispatch(saveLead({ id: l.id, input })).finally(() => traceApi(null));
+    setStatusSaving(null);
+    if (saveLead.rejected.match(result)) return setStatusError(result.payload ?? "Couldn't change the status.");
+    setStatusLead(null);
+    showToast(`Moved to ${position}`, undefined, "success");
+  };
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(() => {
@@ -251,21 +275,24 @@ export function CrmView({
   return (
     <Screen style={{ backgroundColor: t.isDark ? t.bg : "#EAF4F8" }}>
       <SoftBackground />
-      <CenterHeader
-        title={title}
-        left={
-          view ? (
-            // Role tabs: the round avatar opens Profile.
-            <RoundButton label="Profile" onPress={() => navigation.navigate("Main", { screen: "Profile" } as never)}>
-              <Txt size={15} weight="bold" color={t.primary}>
-                {initials(me.name)}
-              </Txt>
-            </RoundButton>
-          ) : (
-            <RoundButton icon={ChevronLeft} label="Back" onPress={() => goBack() || navigation.goBack()} />
-          )
-        }
-      />
+      {/* Salesman's Home has no title bar: the date and greeting sit at the top. */}
+      {view !== "dash" && (
+        <CenterHeader
+          title={title}
+          left={
+            view ? (
+              // Role tabs: the round avatar opens Profile.
+              <RoundButton label="Profile" onPress={() => navigation.navigate("Main", { screen: "Profile" } as never)}>
+                <Txt size={15} weight="bold" color={t.primary}>
+                  {initials(me.name)}
+                </Txt>
+              </RoundButton>
+            ) : (
+              <RoundButton icon={ChevronLeft} label="Back" onPress={() => goBack() || navigation.goBack()} />
+            )
+          }
+        />
+      )}
       {!view && tabs.length > 1 && (
         <View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -303,6 +330,18 @@ export function CrmView({
             }
             goLeads(k === "today" ? { from: today, to: today } : k === "hot" ? { hot: true } : k === "won" ? { pos: "Conversion Call" } : {});
           }}
+          onStage={(pos) => goLeads({ pos })}
+          onOpenLead={(l) => navigation.navigate("CrmLeadForm", { id: l.id })}
+          onRevisit={setRevisitLead}
+          profile={
+            view ? (
+              <RoundButton label="Profile" onPress={() => navigation.navigate("Main", { screen: "Profile" } as never)}>
+                <Txt size={15} weight="bold" color={t.primary}>
+                  {initials(me.name)}
+                </Txt>
+              </RoundButton>
+            ) : undefined
+          }
           todo={[
             ...(isAdmin
               ? calls.filter(fuFilter.over).map((c) => ({
@@ -335,7 +374,7 @@ export function CrmView({
                 why: `${l.position} · ${[l.location, l.country].filter(Boolean).join(", ")}`,
                 when: isAdmin ? "Follow-up required" : "High priority",
                 tone: "warning" as const,
-                icon: Flame,
+                icon: Flag,
                 go: () => (isAdmin ? assignLead(l) : goLeads({ q: l.name })),
               })),
             ...(isAdmin
@@ -391,6 +430,7 @@ export function CrmView({
                 salesman={isAdmin ? salesName(l) : undefined}
                 onOpen={() => navigation.navigate("CrmLeadForm", { id: l.id })}
                 onRevisit={() => setRevisitLead(l)}
+                onStatus={() => openStatus(l)}
                 assign={isAdmin ? { withName: pending ? teleName(pending) : undefined, onAssign: () => assignLead(l) } : undefined}
               />
             );
@@ -538,6 +578,41 @@ export function CrmView({
         </ScrollView>
       </BottomSheet>
 
+      <BottomSheet visible={!!statusLead} title="Change status" subtitle={statusLead?.name} onClose={() => setStatusLead(null)}>
+        {statusError && <Notice message={statusError} tone="danger" />}
+        {POSITIONS.map((p, i) => {
+          const tone = STAGE_TONE[p] ?? "neutral";
+          const color = tone === "neutral" ? t.textMuted : t.tones[tone].fg;
+          const current = statusLead?.position === p;
+          return (
+            <Pressable
+              key={p}
+              disabled={!!statusSaving}
+              onPress={() => statusLead && changeStatus(statusLead, p)}
+              style={({ pressed }) => [
+                styles.statusRow,
+                i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border },
+                pressed && { opacity: 0.6 },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: current }}
+            >
+              <View style={[styles.statusDot, { backgroundColor: color }]} />
+              <Txt size={15} weight={current ? "bold" : "regular"} style={{ flex: 1 }}>
+                {p}
+              </Txt>
+              {statusSaving === p ? (
+                <Txt size={12} muted>
+                  Saving…
+                </Txt>
+              ) : current ? (
+                <Check size={18} color={t.primary} />
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </BottomSheet>
+
       <AssignCallSheet target={assignTo} teleCallers={me.teleCallers} onClose={() => setAssignTo(null)} />
       <LogResponseSheet
         call={logCall}
@@ -550,6 +625,8 @@ export function CrmView({
 }
 
 const styles = StyleSheet.create({
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14 },
+  statusDot: { width: 10, height: 10, borderRadius: 5 },
   chipRow: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 },
   list: { paddingHorizontal: 20, paddingBottom: 40, flexGrow: 1 },
   wrapRow: { flexDirection: "row", flexWrap: "wrap", rowGap: 8 },

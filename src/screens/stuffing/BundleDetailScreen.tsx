@@ -49,24 +49,15 @@ export function BundleDetailScreen({ navigation, route }: RootScreenProps<"Bundl
 
   /** Reads the booking by its booking ID, then this bundle from its packing list. */
   const load = useCallback(async () => {
-    console.log("[bundle details] scanned", JSON.stringify({ bookingCode, bundleNo, mark, raw }));
     try {
       const found = await bookingService.getByCode(bookingCode, loaded);
-      console.log("[bundle details] booking", found ? JSON.stringify(found, null, 2) : `not found for ${bookingCode}`);
       setBooking(found);
       setNotFound(!found);
       if (found && bundleNo != null) {
-        const list = await packageService.getByBooking(found.id).catch((e) => {
-          console.log("[bundle details] packing list failed", e instanceof Error ? e.message : e);
-          return null;
-        });
-        console.log("[bundle details] packing list", JSON.stringify(list, null, 2));
-        const match = list?.bundles.find((x) => x.bundleNo === bundleNo) ?? null;
-        console.log("[bundle details] bundle", match ? JSON.stringify(match, null, 2) : `bundle ${bundleNo} not in packing list`);
-        setBundle(match);
+        const list = await packageService.getByBooking(found.id).catch(() => null);
+        setBundle(list?.bundles.find((x) => x.bundleNo === bundleNo) ?? null);
       }
-    } catch (e) {
-      console.log("[bundle details] booking lookup failed", e instanceof Error ? e.message : e);
+    } catch {
       setNotFound(true);
     } finally {
       setLoading(false);

@@ -1,5 +1,5 @@
 /** Expenses (More → Masters) — daily expenses with their cash / UPI split. */
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChartColumn, ChevronLeft, Plus, Wallet, X } from "lucide-react-native";
@@ -12,6 +12,7 @@ import { Txt } from "@/components/Txt";
 import { useRefresh } from "@/hooks/useBootstrapData";
 import type { MoreScreenProps, RootScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { ensureFinance } from "@/store/ensure";
 import { addExpense, fetchFinance } from "@/store/slices/financeSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { PaymentType } from "@/types";
@@ -40,6 +41,10 @@ function ExpensesView({ onBack }: { onBack?: () => void }) {
   const [expenseOpen, setExpenseOpen] = useState(false);
 
   const load = useCallback(() => dispatch(fetchFinance()), [dispatch]);
+  // Salesmen skip finance at startup, so load it here when it isn't loaded yet.
+  useEffect(() => {
+    dispatch(ensureFinance());
+  }, [dispatch]);
   const { refreshing, onRefresh } = useRefresh(load);
 
   const scopeLabel = monthOnly ? "this month" : "overall";
