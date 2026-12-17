@@ -47,6 +47,8 @@ export const API_ENDPOINTS = {
   PETTY_CASH: "/petty-cash",
   /** Pickup payments made from petty cash (the Pickup role's Wallet "Used"). */
   PETTY_CASH_PICKUP_PAYMENTS: "/petty-cash/pickup-payments",
+  /** Payments made from petty cash by a Salesman (the Salesman role's Wallet "Used"). */
+  PETTY_CASH_SALESMAN_PAYMENTS: "/petty-cash/salesman-payments",
   DAILY_EXPENSES: crud("/daily-expenses"),
   RECEIPT_ENTRIES: {
     ...crud("/receipt-entries"),

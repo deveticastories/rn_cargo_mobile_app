@@ -20,6 +20,11 @@ import { addFund, deleteFund, fetchFinance } from "@/store/slices/financeSlice";
 import { useTheme } from "@/theme/ThemeProvider";
 import { isSameMonth, money, shortDate } from "@/utils/format";
 import { showAlert } from "@/components/AppAlert";
+import { CreatedBy } from "@/components/CreatedBy";
+import { roleName } from "@/services/authService";
+import { refId, str } from "@/services/mappers";
+import type { BackendDoc } from "@/types";
+import { ensureMaster } from "@/store/ensure";
 import { FUND_ASSIGNEES, type CreditNoteEntry, type FundAssignee } from "@/types";
 
 type Tab = "invoices" | "receipts" | "funds";
@@ -96,6 +101,9 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
   const receivedTotal = receiptRows.reduce((s, r) => s + r.receivedAmount, 0);
   const partnerPending = receiptRows.filter((r) => r.deliveryPartnerStatus === "Pending").reduce((s, r) => s + r.deliveryPartnerAmount, 0);
   const balancePending = receiptRows.reduce((s, r) => s + r.balanceAmount, 0);
+  // Name of the salesman a fund was given to, when the API sends only the id.
+  const salesmen = useSalesmanUsers();
+  const salesmanName = (id: string) => salesmen.find((p) => p.id === id || p.employeeId === id)?.name ?? "";
   const fundRows = useMemo(() => creditNotes.filter((n) => inScope(n.date)).sort((a, b) => (b.date > a.date ? 1 : -1)), [creditNotes, inScope]);
   const fundsAdded = fundRows.reduce((s, n) => s + n.amount, 0);
   const pickupRows = useMemo(
@@ -284,9 +292,14 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
                   last={i === arr.length - 1}
                   icon={<IconTile icon={Wallet} tone="success" size={40} />}
                   title={n.description || "Fund added"}
-                  subtitle={`${shortDate(n.date)} · ${n.assigned}`}
+                  subtitle={shortDate(n.date)}
                   amount={money(n.amount)}
                   badge={null}
+                  byline={(() => {
+                    // Who the fund was given to: the salesman's name with a Salesman badge, else the assignee.
+                    const name = n.assigned === "Salesman" && n.salesmanId ? n.salesmanName || salesmanName(n.salesmanId) : "";
+                    return name ? <CreatedBy name={name} role="Salesman" /> : <CreatedBy name={n.assigned} />;
+                  })()}
                 />
               </Pressable>
             ))}
@@ -338,6 +351,25 @@ export function FinanceScreen({ navigation, route }: MoreScreenProps<"Finance">)
   );
 }
 
+/**
+ * Team members whose role is Salesman, with the id of their login user: the employee record's
+ * `user` / `userId` when it has one, else the employee's own id.
+ */
+function useSalesmanUsers(): { id: string; employeeId: string; name: string }[] {
+  const team = useAppSelector((s) => s.masters.team.items);
+  return useMemo(() => {
+    const list = team
+      .filter((e) => /sales/i.test(roleName(e.role)) && e.status !== false)
+      .map((e) => {
+        const d = e as BackendDoc;
+        const user = d.user ?? d.userId;
+        return { id: user ? refId(user) : str(d._id), employeeId: str(d._id), name: str(d.name) || "—" };
+      });
+    console.log("[fund] salesmen (user id):", JSON.stringify(list, null, 2));
+    return list;
+  }, [team]);
+}
+
 /** "Add fund" / "Edit fund": money put into petty cash (the web console's Credit note). */
 function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: CreditNoteEntry | null; onClose: () => void }) {
   const t = useTheme();
@@ -345,6 +377,20 @@ function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: Cr
   const dispatch = useAppDispatch();
   const [amount, setAmount] = useState("");
   const [assigned, setAssigned] = useState<FundAssignee | "">("");
+  const [salesman, setSalesman] = useState("");
+  // Team members whose role is Salesman, for "Assigned to: Salesman" (value: their user id).
+  const salesmen = useSalesmanUsers();
+  const teamStatus = useAppSelector((s) => s.masters.team.status);
+  useEffect(() => {
+    if (visible) dispatch(ensureMaster("team"));
+  }, [visible, dispatch]);
+  const salesmanOptions = useMemo(() => {
+    const list = salesmen.map((p) => ({ value: p.id, label: p.name }));
+    // Keep the entry's salesman choosable even if they're no longer a Salesman.
+    if (entry?.salesmanId && !list.some((o) => o.value === entry.salesmanId))
+      list.unshift({ value: entry.salesmanId, label: entry.salesmanName || "Salesman" });
+    return list;
+  }, [salesmen, entry]);
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -355,6 +401,7 @@ function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: Cr
     if (!visible) return;
     setAmount(entry ? String(entry.amount) : "");
     setAssigned(entry ? entry.assigned : "");
+    setSalesman(entry?.salesmanId ?? "");
     setDescription(entry?.description ?? "");
     setErr(null);
   }, [visible, entry]);
@@ -362,8 +409,17 @@ function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: Cr
   const save = async () => {
     if (!(Number(amount) > 0)) return setErr("Enter an amount above zero.");
     if (!assigned) return setErr("Choose who the fund is assigned to.");
+    if (assigned === "Salesman" && !salesman) return setErr("Choose the salesman.");
     setSaving(true);
-    const res = await dispatch(addFund({ id: entry?.id, amount: Number(amount), assigned, description: description.trim() || undefined }));
+    const res = await dispatch(
+      addFund({
+        id: entry?.id,
+        amount: Number(amount),
+        assigned,
+        salesman: assigned === "Salesman" ? salesman : undefined,
+        description: description.trim() || undefined,
+      })
+    );
     setSaving(false);
     if (addFund.fulfilled.match(res)) onClose();
     else setErr(res.payload ?? (entry ? "Couldn't save the fund entry." : "Couldn't add the fund."));
@@ -407,6 +463,18 @@ function AddFundSheet({ visible, entry, onClose }: { visible: boolean; entry: Cr
             options={FUND_ASSIGNEES.map((o) => ({ value: o, label: o }))}
             onChange={(v) => setAssigned(v as FundAssignee)}
           />
+          {assigned === "Salesman" && (
+            <SelectField
+              label="Salesman"
+              placeholder="Choose the salesman"
+              value={salesman}
+              options={salesmanOptions}
+              onChange={setSalesman}
+              withAvatar
+              loading={teamStatus === "loading" && salesmanOptions.length === 0}
+              emptyText="No salesmen found. Assign the Salesman role to team members in the web console."
+            />
+          )}
           <TextField label="Description" value={description} onChangeText={setDescription} placeholder="Optional" multiline />
           <Button title={entry ? "Save" : "Add fund"} onPress={save} loading={saving} disabled={deleting} />
           {entry && (
@@ -430,10 +498,13 @@ export function FinanceRow({
   amount,
   badge,
   last,
+  byline,
 }: {
   icon: React.ReactNode;
   title: string;
   subtitle: string;
+  /** Optional third line, e.g. who logged an expense: text, or a custom element. */
+  byline?: React.ReactNode;
   amount: string;
   badge?: React.ReactNode;
   last?: boolean;
@@ -449,6 +520,15 @@ export function FinanceRow({
         <Txt size={11.5} mono muted numberOfLines={1} style={{ marginTop: 2 }}>
           {subtitle}
         </Txt>
+        {typeof byline === "string" ? (
+          !!byline && (
+            <Txt size={11.5} muted numberOfLines={2} style={{ marginTop: 2 }}>
+              {byline}
+            </Txt>
+          )
+        ) : (
+          byline
+        )}
       </View>
       <View style={{ alignItems: "flex-end", gap: 5 }}>
         <Txt size={14.5} weight="bold">

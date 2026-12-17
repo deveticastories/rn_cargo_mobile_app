@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { financeService, type PickupPayment } from "@/services/financeService";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { ChevronLeft } from "lucide-react-native";
-import { PickupWallet } from "@/components/PickupWallet";
+import { PickupWallet, PickupWalletSkeleton } from "@/components/PickupWallet";
 import { IconButton } from "@/components/primitives";
 import { Screen } from "@/components/Screen";
 import { Txt } from "@/components/Txt";
@@ -19,30 +19,33 @@ export function WalletScreen({ navigation }: RootScreenProps<"Wallet">) {
   const t = useTheme();
   const dispatch = useAppDispatch();
   const sales = useAppSelector(selectCrmMode) === "sales";
-  // Pickup payments from `GET /petty-cash/pickup-payments` (null until loaded, or when it fails).
+  // Payments from `GET /petty-cash/pickup-payments`, or `/petty-cash/salesman-payments` for a Salesman
+  // (null until loaded, or when it fails).
   const [payments, setPayments] = useState<{ total: number | null; entries: PickupPayment[] } | null>(null);
   const loadPayments = useCallback(
     () =>
-      financeService
-        .getPickupPayments()
+      (sales ? financeService.getSalesmanPayments() : financeService.getPickupPayments())
         .then(setPayments)
         .catch(() => setPayments(null)),
-    [setPayments]
+    [sales, setPayments]
   );
-  useEffect(() => {
-    if (sales) dispatch(fetchFinance());
-    else loadPayments();
-  }, [sales, dispatch, loadPayments]);
-
-  // Pull to refresh re-reads what the wallet is worked out from: funds and pickup payments.
+  // Funds and payments, re-read on open and on pull to refresh.
   const load = useCallback(
     () =>
       sales
-        ? dispatch(fetchFinance())
+        ? Promise.all([dispatch(fetchFinance()), loadPayments()])
         : Promise.all([dispatch(fetchFinance()), dispatch(fetchMaster("pickupAssigns")), loadPayments()]),
     [sales, dispatch, loadPayments]
   );
   const { refreshing, onRefresh } = useRefresh(load);
+
+  // Skeleton until the first fresh read finishes, so the store's previous values never show.
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    setLoaded(false);
+    setPayments(null);
+    load().finally(() => setLoaded(true));
+  }, [load]);
 
   return (
     <Screen>
@@ -57,7 +60,7 @@ export function WalletScreen({ navigation }: RootScreenProps<"Wallet">) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
       >
-        <PickupWallet payments={payments} sales={sales} />
+        {loaded ? <PickupWallet payments={payments} sales={sales} /> : <PickupWalletSkeleton />}
       </ScrollView>
     </Screen>
   );

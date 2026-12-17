@@ -133,6 +133,11 @@ export interface DailyExpense {
   paymentType: PaymentType | "";
   amount: number;
   description?: string;
+  /** Who logged it: their user id, and name / role when the API populates them. */
+  createdById?: string;
+  createdByName?: string;
+  createdByRole?: string;
+  createdByEmail?: string;
 }
 
 /** Petty cash totals from `GET /petty-cash`. */
@@ -156,6 +161,13 @@ export interface CreditNoteEntry {
   amount: number;
   description?: string;
   assigned: FundAssignee;
+  /** The salesman (Team member) a "Salesman" fund was given to. */
+  salesmanId?: string;
+  salesmanName?: string;
+  createdById?: string;
+  createdByName?: string;
+  createdByRole?: string;
+  createdByEmail?: string;
 }
 
 export type LoadStatus = "idle" | "loading" | "succeeded" | "failed";

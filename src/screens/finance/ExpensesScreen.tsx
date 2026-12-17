@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChartColumn, ChevronLeft, Plus, Wallet, X } from "lucide-react-native";
+import { CreatedBy, useCreatorOf } from "@/components/CreatedBy";
 import { Button } from "@/components/Button";
 import { Badge, Card, IconButton, IconTile, ProgressBar, SectionTitle } from "@/components/primitives";
 import { EmptyView, Notice, Screen } from "@/components/Screen";
@@ -14,6 +15,9 @@ import type { MoreScreenProps, RootScreenProps } from "@/navigation/types";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { ensureFinance } from "@/store/ensure";
 import { addExpense, fetchFinance } from "@/store/slices/financeSlice";
+import { isPickupRole, isSalesRole } from "@/store/slices/authSlice";
+import { useCrmUser } from "@/features/crm/crm";
+import { roleName } from "@/services/authService";
 import { useTheme } from "@/theme/ThemeProvider";
 import type { PaymentType } from "@/types";
 import { isSameMonth, money, shortDate, todayISO } from "@/utils/format";
@@ -35,6 +39,24 @@ function ExpensesView({ onBack }: { onBack?: () => void }) {
   const t = useTheme();
   const dispatch = useAppDispatch();
   const { expenses, error } = useAppSelector((s) => s.finance);
+  const role = useAppSelector((s) => s.auth.user?.role);
+  const team = useAppSelector((s) => s.masters.team.items);
+  const { isMe } = useCrmUser();
+  // Salesman and Pickup see only the expenses they logged; Admin / Super Admin see everyone's, with who logged them.
+  const ownOnly = isSalesRole(role) || isPickupRole(role);
+
+  // Creator's name and role (API, Team record, or the signed-in user's own).
+  const creatorOf = useCreatorOf();
+  const visible = useMemo(() => (ownOnly ? expenses.filter((e) => !!e.createdById && isMe(e.createdById)) : expenses), [expenses, ownOnly, isMe]);
+  useEffect(() => {
+    console.log(
+      "[expenses] creators:",
+      JSON.stringify(expenses.map((e) => ({ id: e.createdById, name: e.createdByName, role: e.createdByRole, email: e.createdByEmail, team: creatorOf(e) })), null, 2)
+    );
+  }, [expenses, creatorOf]);
+  useEffect(() => {
+    console.log("[expenses] role:", roleName(role), ownOnly ? "(own only)" : "(all)", `showing ${visible.length} of ${expenses.length}`);
+  }, [role, ownOnly, visible.length, expenses.length]);
 
   const [monthOnly, setMonthOnly] = useState(true);
   const [showAll, setShowAll] = useState(false);
@@ -49,8 +71,8 @@ function ExpensesView({ onBack }: { onBack?: () => void }) {
 
   const scopeLabel = monthOnly ? "this month" : "overall";
   const rows = useMemo(
-    () => expenses.filter((e) => !monthOnly || isSameMonth(e.date)).sort((a, b) => (b.date > a.date ? 1 : -1)),
-    [expenses, monthOnly]
+    () => visible.filter((e) => !monthOnly || isSameMonth(e.date)).sort((a, b) => (b.date > a.date ? 1 : -1)),
+    [visible, monthOnly]
   );
   const spent = rows.reduce((s, e) => s + e.amount, 0);
   const cash = rows.filter((e) => e.paymentType === "Cash").reduce((s, e) => s + e.amount, 0);
@@ -117,17 +139,22 @@ function ExpensesView({ onBack }: { onBack?: () => void }) {
 
         <Card padded={false}>
           {rows.length === 0 && <EmptyView title={`No expenses ${scopeLabel}`} message={monthOnly ? "Tap the chart button to see all-time." : undefined} />}
-          {rows.slice(0, showAll ? Infinity : PAGE).map((e, i, arr) => (
+          {rows.slice(0, showAll ? Infinity : PAGE).map((e, i, arr) => {
+            const who = creatorOf(e);
+            const by = !ownOnly && who ? <CreatedBy name={who.name} role={who.role} /> : undefined;
+            return (
             <FinanceRow
               key={e.id}
               last={i === arr.length - 1}
               icon={<IconTile icon={Wallet} tone="warning" size={40} />}
               title={e.type || "Expense"}
               subtitle={`${shortDate(e.date)}${e.description ? ` · ${e.description}` : ""}`}
+              byline={by}
               amount={money(e.amount)}
               badge={e.paymentType ? <Badge label={e.paymentType} tone="neutral" dot={false} size="sm" /> : null}
             />
-          ))}
+            );
+          })}
         </Card>
         {rows.length > PAGE && (
           <Pressable onPress={() => setShowAll((s) => !s)} style={{ alignSelf: "center", padding: 12 }}>
